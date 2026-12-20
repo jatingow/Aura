@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-authorize-music-directory"
+description = "Enables the authorize_music_directory command without any pre-configured scope."
+commands.allow = ["authorize_music_directory"]
+
+[[permission]]
+identifier = "deny-authorize-music-directory"
+description = "Denies the authorize_music_directory command without any pre-configured scope."
+commands.deny = ["authorize_music_directory"]

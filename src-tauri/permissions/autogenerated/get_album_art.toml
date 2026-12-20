@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-album-art"
+description = "Enables the get_album_art command without any pre-configured scope."
+commands.allow = ["get_album_art"]
+
+[[permission]]
+identifier = "deny-get-album-art"
+description = "Denies the get_album_art command without any pre-configured scope."
+commands.deny = ["get_album_art"]
