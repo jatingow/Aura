@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-visualizer-active"
+description = "Enables the set_visualizer_active command without any pre-configured scope."
+commands.allow = ["set_visualizer_active"]
+
+[[permission]]
+identifier = "deny-set-visualizer-active"
+description = "Denies the set_visualizer_active command without any pre-configured scope."
+commands.deny = ["set_visualizer_active"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-rename-custom-eq-preset"
+description = "Enables the rename_custom_eq_preset command without any pre-configured scope."
+commands.allow = ["rename_custom_eq_preset"]
+
+[[permission]]
+identifier = "deny-rename-custom-eq-preset"
+description = "Denies the rename_custom_eq_preset command without any pre-configured scope."
+commands.deny = ["rename_custom_eq_preset"]

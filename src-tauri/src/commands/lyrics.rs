@@ -2,7 +2,8 @@ use crate::fs_security::{validate_and_read_lyrics_import, AuthorizedLibraryState
 use crate::lyrics::get_lyrics_blocking;
 use crate::models::LocalLyrics;
 use std::sync::Arc;
-use tauri::State;
+use tauri::{AppHandle, State};
+use tauri_plugin_dialog::DialogExt;
 
 #[tauri::command]
 pub async fn get_lyrics(
@@ -41,8 +42,20 @@ pub async fn save_lyrics_sidecar(
 }
 
 #[tauri::command]
-pub async fn import_lyrics_file(file_path: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || validate_and_read_lyrics_import(&file_path))
-        .await
-        .map_err(|_| "Background lyrics import task failed.".to_string())?
+pub async fn import_lyrics_file(app: AppHandle) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(selected) = app
+            .dialog()
+            .file()
+            .set_title("Import lyrics")
+            .add_filter("Lyrics", &["lrc", "txt"])
+            .blocking_pick_file()
+        else {
+            return Ok(None);
+        };
+        let path = selected.into_path().map_err(|e| e.to_string())?;
+        validate_and_read_lyrics_import(&path.to_string_lossy()).map(Some)
+    })
+    .await
+    .map_err(|_| "Background lyrics import task failed.".to_string())?
 }

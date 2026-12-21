@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-cached-lyrics-count-db"
+description = "Enables the get_cached_lyrics_count_db command without any pre-configured scope."
+commands.allow = ["get_cached_lyrics_count_db"]
+
+[[permission]]
+identifier = "deny-get-cached-lyrics-count-db"
+description = "Denies the get_cached_lyrics_count_db command without any pre-configured scope."
+commands.deny = ["get_cached_lyrics_count_db"]

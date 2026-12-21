@@ -283,3 +283,52 @@ fn test_device_replacement_during_playback_and_while_paused() {
     assert!((snap_paused.position - 2.0).abs() < 0.01);
     assert!(inner.player.as_ref().unwrap().is_paused());
 }
+
+#[test]
+fn test_list_output_devices_handles_gracefully() {
+    match crate::audio::list_output_devices(None) {
+        Ok(devices) => {
+            for dev in &devices {
+                assert!(!dev.id.is_empty());
+                assert!(!dev.name.is_empty());
+            }
+        }
+        Err(err) => {
+            // In headless environments without an audio daemon, an AppError is acceptable
+            assert!(!err.message.is_empty());
+        }
+    }
+}
+
+#[test]
+fn test_show_in_file_manager_rejects_missing_file() {
+    let missing = std::path::PathBuf::from("/nonexistent/aura_missing_track_12345.flac");
+    let res = crate::platform::show_in_file_manager(&missing);
+    assert!(res.is_err());
+}
+
+#[test]
+fn test_media_controls_state_default_and_shutdown() {
+    let state = crate::media_controls::MediaControlsState::default();
+    assert!(!state.is_active());
+    state.set_playback(PlaybackStatus::Paused, 0.0);
+    state.set_metadata("Title", "Artist", "Album", None, None);
+    state.shutdown();
+    assert!(!state.is_active());
+}
+
+#[test]
+fn test_tauri_conf_bundle_metadata_valid() {
+    let raw = include_str!("../tauri.conf.json");
+    let conf: serde_json::Value = serde_json::from_str(raw).expect("valid tauri.conf.json");
+    assert_eq!(conf["bundle"]["category"], "AudioVideo");
+    assert_eq!(
+        conf["bundle"]["windows"]["nsis"]["installMode"],
+        "currentUser"
+    );
+    let deb_deps = conf["bundle"]["linux"]["deb"]["depends"]
+        .as_array()
+        .expect("deb depends array");
+    assert!(deb_deps.iter().any(|v| v == "libwebkit2gtk-4.1-0"));
+    assert!(deb_deps.iter().any(|v| v == "libasound2"));
+}

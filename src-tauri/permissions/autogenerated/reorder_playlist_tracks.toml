@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-reorder-playlist-tracks"
+description = "Enables the reorder_playlist_tracks command without any pre-configured scope."
+commands.allow = ["reorder_playlist_tracks"]
+
+[[permission]]
+identifier = "deny-reorder-playlist-tracks"
+description = "Denies the reorder_playlist_tracks command without any pre-configured scope."
+commands.deny = ["reorder_playlist_tracks"]

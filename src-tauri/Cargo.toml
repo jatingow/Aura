@@ -21,6 +21,13 @@ base64 = "0.22.1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 tauri-plugin-global-shortcut = "2.3.2"
 tauri-plugin-dialog = "2.7.1"
+rusqlite = { version = "0.44.0", features = ["bundled", "backup"] }
+notify = "9.0.1"
+souvlaki = "0.9.3"
+cpal = "0.17.3"
+tauri-plugin-notification = "2"
+rustfft = "6.4.1"
+tempfile = "3.27.0"
 
 [profile.release]
 opt-level = "z"

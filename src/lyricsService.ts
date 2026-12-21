@@ -1,8 +1,8 @@
-import { invoke } from "@tauri-apps/api/core";
+import { ipc } from "./services/ipc";
+import { preferencesStorage, STORAGE_KEYS } from "./services/persistence";
 import { Track, SongLyrics, LyricLine, LyricsSource } from "./types";
 
 const LYRICS_CACHE_PREFIX = "aura_lyrics_v1_";
-const MAX_CACHED_TRACKS = 200;
 
 interface LrclibResponse {
     id: number;
@@ -153,64 +153,103 @@ export function cleanQuery(title: string, artist: string): { cleanTitle: string;
     };
 }
 
+const LRCLIB_TIMEOUT_MS = 8000;
+const MAX_LRCLIB_LYRICS_LENGTH = 512 * 1024;
+let activeLrclibController: AbortController | null = null;
+
+export function cancelInFlightLyricsRequests(): void {
+    if (activeLrclibController) {
+        activeLrclibController.abort();
+        activeLrclibController = null;
+    }
+}
+
+function validateLrclibItem(item: unknown): LrclibResponse | null {
+    if (!item || typeof item !== "object") return null;
+    const obj = item as Record<string, unknown>;
+    const syncedLyrics =
+        typeof obj.syncedLyrics === "string" && obj.syncedLyrics.length <= MAX_LRCLIB_LYRICS_LENGTH
+            ? obj.syncedLyrics
+            : undefined;
+    const plainLyrics =
+        typeof obj.plainLyrics === "string" && obj.plainLyrics.length <= MAX_LRCLIB_LYRICS_LENGTH
+            ? obj.plainLyrics
+            : undefined;
+    const duration =
+        typeof obj.duration === "number" && Number.isFinite(obj.duration) && obj.duration >= 0
+            ? obj.duration
+            : undefined;
+    const instrumental = typeof obj.instrumental === "boolean" ? obj.instrumental : undefined;
+
+    if (!syncedLyrics && !plainLyrics && !instrumental) {
+        return null;
+    }
+    const id = typeof obj.id === "number" && Number.isFinite(obj.id) ? obj.id : 0;
+    const trackName = typeof obj.trackName === "string" ? obj.trackName : "";
+    const artistName = typeof obj.artistName === "string" ? obj.artistName : "";
+    return { id, trackName, artistName, syncedLyrics, plainLyrics, duration, instrumental };
+}
+
+function createLrclibRequestSignal(externalSignal?: AbortSignal): {
+    signal: AbortSignal;
+    cleanup: () => void;
+} {
+    cancelInFlightLyricsRequests();
+    const controller = new AbortController();
+    activeLrclibController = controller;
+
+    const timeoutId = setTimeout(() => controller.abort(), LRCLIB_TIMEOUT_MS);
+    const onExternalAbort = () => controller.abort();
+
+    if (externalSignal) {
+        if (externalSignal.aborted) {
+            controller.abort();
+        } else {
+            externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+        }
+    }
+
+    return {
+        signal: controller.signal,
+        cleanup: () => {
+            clearTimeout(timeoutId);
+            if (externalSignal) {
+                externalSignal.removeEventListener("abort", onExternalAbort);
+            }
+            if (activeLrclibController === controller) {
+                activeLrclibController = null;
+            }
+        }
+    };
+}
+
 /**
  * Fetches lyrics from LRCLIB with exact match lookup and search fallback.
+ * Respects offline mode and explicit online-lyrics opt-in.
  */
 export async function fetchLrclib(
     title: string,
     artist: string,
     album?: string,
     duration?: number,
-    signal?: AbortSignal
+    externalSignal?: AbortSignal
 ): Promise<{ rawLrc?: string; plainLyrics?: string; isSynced: boolean } | null> {
-    const dur = Math.round(duration || 0);
-
-    // 1. Try exact match lookup
-    try {
-        const params = new URLSearchParams({
-            track_name: title,
-            artist_name: artist
-        });
-        if (dur > 0) params.set("duration", dur.toString());
-        if (album && album.trim()) params.set("album_name", album.trim());
-
-        const res = await fetch(`https://lrclib.net/api/get?${params.toString()}`, {
-            headers: {
-                "User-Agent": "Aura/0.1.0 (music player)",
-                Accept: "application/json"
-            },
-            signal
-        });
-
-        if (res.ok) {
-            const data: LrclibResponse = await res.json();
-            if (data.syncedLyrics && data.syncedLyrics.trim()) {
-                return {
-                    rawLrc: data.syncedLyrics,
-                    plainLyrics: data.plainLyrics || "",
-                    isSynced: true
-                };
-            }
-            if (data.plainLyrics && data.plainLyrics.trim()) {
-                return {
-                    plainLyrics: data.plainLyrics,
-                    isSynced: false
-                };
-            }
-        }
-    } catch (err: any) {
-        if (err?.name === "AbortError") throw err;
+    if (!canUseOnlineLyrics()) {
+        return null;
     }
 
-    // 2. Try cleaned query lookup on /api/get
-    const { cleanTitle, cleanArtist } = cleanQuery(title, artist);
-    if (cleanTitle !== title || cleanArtist !== artist) {
+    const dur = Math.round(duration || 0);
+    const { signal, cleanup } = createLrclibRequestSignal(externalSignal);
+
+    try {
+        // 1. Try exact match lookup (only metadata: title, artist, album, duration — never paths or audio)
         try {
             const params = new URLSearchParams({
-                track_name: cleanTitle,
-                artist_name: cleanArtist
+                track_name: title,
+                artist_name: artist
             });
             if (dur > 0) params.set("duration", dur.toString());
+            if (album && album.trim()) params.set("album_name", album.trim());
 
             const res = await fetch(`https://lrclib.net/api/get?${params.toString()}`, {
                 headers: {
@@ -221,15 +260,16 @@ export async function fetchLrclib(
             });
 
             if (res.ok) {
-                const data: LrclibResponse = await res.json();
-                if (data.syncedLyrics && data.syncedLyrics.trim()) {
+                const rawJson: unknown = await res.json();
+                const data = validateLrclibItem(rawJson);
+                if (data?.syncedLyrics && data.syncedLyrics.trim()) {
                     return {
                         rawLrc: data.syncedLyrics,
                         plainLyrics: data.plainLyrics || "",
                         isSynced: true
                     };
                 }
-                if (data.plainLyrics && data.plainLyrics.trim()) {
+                if (data?.plainLyrics && data.plainLyrics.trim()) {
                     return {
                         plainLyrics: data.plainLyrics,
                         isSynced: false
@@ -238,62 +278,111 @@ export async function fetchLrclib(
             }
         } catch (err: any) {
             if (err?.name === "AbortError") throw err;
+            console.warn("LRCLIB exact lookup error:", err);
         }
-    }
 
-    // 3. Fallback to /api/search
-    try {
-        const searchParams = new URLSearchParams({
-            track_name: cleanTitle,
-            artist_name: cleanArtist
-        });
+        // 2. Try cleaned query lookup on /api/get
+        const { cleanTitle, cleanArtist } = cleanQuery(title, artist);
+        if (cleanTitle !== title || cleanArtist !== artist) {
+            try {
+                const params = new URLSearchParams({
+                    track_name: cleanTitle,
+                    artist_name: cleanArtist
+                });
+                if (dur > 0) params.set("duration", dur.toString());
 
-        const res = await fetch(`https://lrclib.net/api/search?${searchParams.toString()}`, {
-            headers: {
-                "User-Agent": "Aura/0.1.0 (music player)",
-                Accept: "application/json"
-            },
-            signal
-        });
-
-        if (res.ok) {
-            const results: LrclibResponse[] = await res.json();
-            if (Array.isArray(results) && results.length > 0) {
-                // Rank candidates: prioritize synced lyrics, then closest duration
-                const sorted = results.sort((a, b) => {
-                    const aSynced = a.syncedLyrics ? 1 : 0;
-                    const bSynced = b.syncedLyrics ? 1 : 0;
-                    if (aSynced !== bSynced) return bSynced - aSynced;
-
-                    if (dur > 0) {
-                        const aDiff = Math.abs((a.duration || 0) - dur);
-                        const bDiff = Math.abs((b.duration || 0) - dur);
-                        return aDiff - bDiff;
-                    }
-                    return 0;
+                const res = await fetch(`https://lrclib.net/api/get?${params.toString()}`, {
+                    headers: {
+                        "User-Agent": "Aura/0.1.0 (music player)",
+                        Accept: "application/json"
+                    },
+                    signal
                 });
 
-                const best = sorted[0];
-                if (best.syncedLyrics && best.syncedLyrics.trim()) {
-                    return {
-                        rawLrc: best.syncedLyrics,
-                        plainLyrics: best.plainLyrics || "",
-                        isSynced: true
-                    };
+                if (res.ok) {
+                    const rawJson: unknown = await res.json();
+                    const data = validateLrclibItem(rawJson);
+                    if (data?.syncedLyrics && data.syncedLyrics.trim()) {
+                        return {
+                            rawLrc: data.syncedLyrics,
+                            plainLyrics: data.plainLyrics || "",
+                            isSynced: true
+                        };
+                    }
+                    if (data?.plainLyrics && data.plainLyrics.trim()) {
+                        return {
+                            plainLyrics: data.plainLyrics,
+                            isSynced: false
+                        };
+                    }
                 }
-                if (best.plainLyrics && best.plainLyrics.trim()) {
-                    return {
-                        plainLyrics: best.plainLyrics,
-                        isSynced: false
-                    };
-                }
+            } catch (err: any) {
+                if (err?.name === "AbortError") throw err;
+                console.warn("LRCLIB cleaned lookup error:", err);
             }
         }
-    } catch (err: any) {
-        if (err?.name === "AbortError") throw err;
-    }
 
-    return null;
+        // 3. Fallback to /api/search
+        try {
+            const searchParams = new URLSearchParams({
+                track_name: cleanTitle,
+                artist_name: cleanArtist
+            });
+
+            const res = await fetch(`https://lrclib.net/api/search?${searchParams.toString()}`, {
+                headers: {
+                    "User-Agent": "Aura/0.1.0 (music player)",
+                    Accept: "application/json"
+                },
+                signal
+            });
+
+            if (res.ok) {
+                const rawJson: unknown = await res.json();
+                if (Array.isArray(rawJson)) {
+                    const validResults = rawJson
+                        .map(validateLrclibItem)
+                        .filter((item): item is LrclibResponse => item !== null);
+                    if (validResults.length > 0) {
+                        const sorted = validResults.sort((a, b) => {
+                            const aSynced = a.syncedLyrics ? 1 : 0;
+                            const bSynced = b.syncedLyrics ? 1 : 0;
+                            if (aSynced !== bSynced) return bSynced - aSynced;
+
+                            if (dur > 0) {
+                                const aDiff = Math.abs((a.duration || 0) - dur);
+                                const bDiff = Math.abs((b.duration || 0) - dur);
+                                return aDiff - bDiff;
+                            }
+                            return 0;
+                        });
+
+                        const best = sorted[0];
+                        if (best.syncedLyrics && best.syncedLyrics.trim()) {
+                            return {
+                                rawLrc: best.syncedLyrics,
+                                plainLyrics: best.plainLyrics || "",
+                                isSynced: true
+                            };
+                        }
+                        if (best.plainLyrics && best.plainLyrics.trim()) {
+                            return {
+                                plainLyrics: best.plainLyrics,
+                                isSynced: false
+                            };
+                        }
+                    }
+                }
+            }
+        } catch (err: any) {
+            if (err?.name === "AbortError") throw err;
+            console.warn("LRCLIB search fallback error:", err);
+        }
+
+        return null;
+    } finally {
+        cleanup();
+    }
 }
 
 /**
@@ -312,81 +401,94 @@ function getFromCache(trackPath: string): SongLyrics | null {
     return null;
 }
 
-function saveToCache(lyrics: SongLyrics): void {
+async function saveToCache(track: Track, lyrics: SongLyrics): Promise<void> {
+    if (!track.id) return;
     try {
-        const key = LYRICS_CACHE_PREFIX + lyrics.trackPath;
-        localStorage.setItem(key, JSON.stringify(lyrics));
+        await ipc.saveCachedLyrics(track.id, lyrics.source, lyrics.isSynced, lyrics.rawLrc ?? null, lyrics.plainLyrics ?? null);
+        // Retain legacy data until SQLite confirms the write.
+        localStorage.removeItem(LYRICS_CACHE_PREFIX + track.path);
+        const index: string[] = JSON.parse(localStorage.getItem("aura_lyrics_index") || "[]");
+        localStorage.setItem("aura_lyrics_index", JSON.stringify(index.filter(p => p !== track.path)));
+    } catch (err) {
+        console.warn("Could not cache lyrics in SQLite:", err);
+    }
+}
 
-        // Manage cache size index
-        const indexKey = "aura_lyrics_index";
-        let index: string[] = [];
-        try {
-            index = JSON.parse(localStorage.getItem(indexKey) || "[]");
-        } catch {
-            index = [];
-        }
+export async function getLyricsOffset(track: Track): Promise<number> {
+    const legacy = preferencesStorage.getLyricOffset(track.path);
+    if (!track.id) return legacy;
+    const cached = await ipc.getCachedLyrics(track.id);
+    if (legacy !== 0 && (!cached || cached.offset_ms === 0)) {
+        await ipc.setLyricsOffset(track.id, Math.max(-60_000, Math.min(60_000, legacy)));
+        localStorage.removeItem(STORAGE_KEYS.LYRIC_OFFSET_PREFIX + track.path);
+        return legacy;
+    }
+    return cached?.offset_ms ?? 0;
+}
 
-        index = index.filter(p => p !== lyrics.trackPath);
-        index.push(lyrics.trackPath);
+export async function setLyricsOffset(track: Track, offset: number): Promise<void> {
+    if (!track.id) return;
+    await ipc.setLyricsOffset(track.id, offset);
+    localStorage.removeItem(STORAGE_KEYS.LYRIC_OFFSET_PREFIX + track.path);
+}
 
-        // Prune older cached items if exceeding MAX_CACHED_TRACKS
-        if (index.length > MAX_CACHED_TRACKS) {
-            const excess = index.splice(0, index.length - MAX_CACHED_TRACKS);
-            for (const oldPath of excess) {
-                localStorage.removeItem(LYRICS_CACHE_PREFIX + oldPath);
-            }
-        }
-        localStorage.setItem(indexKey, JSON.stringify(index));
-    } catch (e) {
-        // Storage full or quota exceeded, silent ignore
+/**
+ * Privacy setting: Offline-only mode.
+ * Defaults to true for new installations to prioritize offline operation.
+ */
+export function isOfflineModeEnabled(): boolean {
+    const val = localStorage.getItem("aura_offline_mode");
+    return val !== "false";
+}
+
+export function setOfflineModeEnabled(enabled: boolean): void {
+    preferencesStorage.setPreference(STORAGE_KEYS.OFFLINE_MODE, enabled ? "true" : "false");
+    if (enabled) {
+        cancelInFlightLyricsRequests();
     }
 }
 
 /**
- * User setting: Allow looking up missing lyrics on LRCLIB.
- * Defaults to true. When false, only local metadata and sidecar files are used.
+ * User setting: Explicit opt-in for looking up missing lyrics on LRCLIB.
+ * Defaults to false for new installations.
  */
 export function isLrclibFallbackEnabled(): boolean {
     const val = localStorage.getItem("aura_lyrics_fallback");
-    return val !== "false";
+    return val === "true";
 }
 
 export function setLrclibFallbackEnabled(enabled: boolean): void {
-    localStorage.setItem("aura_lyrics_fallback", enabled ? "true" : "false");
+    preferencesStorage.setPreference(STORAGE_KEYS.ONLINE_LYRICS, enabled ? "true" : "false");
+    if (!enabled) {
+        cancelInFlightLyricsRequests();
+    }
+}
+
+export function canUseOnlineLyrics(): boolean {
+    return !isOfflineModeEnabled() && isLrclibFallbackEnabled();
 }
 
 /**
  * Clears cached lyrics from localStorage.
  */
-export function clearLyricsCache(): number {
-    const indexKey = "aura_lyrics_index";
-    try {
-        const index: string[] = JSON.parse(localStorage.getItem(indexKey) || "[]");
-        for (const p of index) {
-            localStorage.removeItem(LYRICS_CACHE_PREFIX + p);
-        }
-        localStorage.removeItem(indexKey);
-        return index.length;
-    } catch {
-        return 0;
-    }
-}
-
-/**
- * Returns number of cached song lyrics.
- */
-export function getCachedLyricsCount(): number {
+export async function clearLyricsCache(): Promise<number> {
+    cancelInFlightLyricsRequests();
+    const removed = await ipc.clearLyricsCache();
     try {
         const index: string[] = JSON.parse(localStorage.getItem("aura_lyrics_index") || "[]");
-        return index.length;
-    } catch {
-        return 0;
-    }
+        for (const path of index) localStorage.removeItem(LYRICS_CACHE_PREFIX + path);
+        localStorage.removeItem("aura_lyrics_index");
+    } catch { /* malformed legacy index */ }
+    return removed;
+}
+
+export function getCachedLyricsCount(): Promise<number> {
+    return ipc.countCachedLyrics();
 }
 
 /**
  * Main offline-first lyrics resolver:
- * 1. Checks local cache (localStorage)
+ * 1. Checks SQLite cache (and migrates legacy entries on demand)
  * 2. Checks local file: sidecar .lrc or embedded audio tags (ID3/Vorbis/MP4) via Rust
  * 3. Falls back to online provider (LRCLIB) if offline data is absent and fallback is enabled
  * 4. Automatically caches any fetched lyrics for subsequent offline play
@@ -400,17 +502,28 @@ export async function getTrackLyrics(
 
     // 1. Check local cache (unless force-refreshing)
     if (!forceRefresh) {
-        const cached = getFromCache(track.path);
-        if (cached && (cached.lines.length > 0 || cached.plainLyrics)) {
-            return cached;
+        if (track.id) {
+            try {
+                const cached = await ipc.getCachedLyrics(track.id);
+                const raw = cached?.raw_lrc ?? cached?.plain_lyrics;
+                if (cached && raw) {
+                    const parsed = parseLrc(raw, track.duration);
+                    return { trackPath: track.path, source: cached.source as LyricsSource,
+                        isSynced: parsed.isSynced, rawLrc: cached.raw_lrc ?? undefined,
+                        plainLyrics: parsed.plainLyrics, lines: parsed.lines };
+                }
+            } catch (err) { console.warn("SQLite lyrics lookup failed:", err); }
+        }
+        const legacy = getFromCache(track.path);
+        if (legacy && (legacy.lines?.length > 0 || legacy.plainLyrics)) {
+            await saveToCache(track, legacy);
+            return legacy;
         }
     }
 
     // 2. Check local audio file metadata or sidecar .lrc file via Rust backend
     try {
-        const localResult = await invoke<{ lyrics: string; source: string } | null>("get_lyrics", {
-            path: track.path
-        });
+        const localResult = await ipc.getLyrics(track.id ?? null, track.path);
 
         if (localResult && localResult.lyrics && localResult.lyrics.trim()) {
             const parsed = parseLrc(localResult.lyrics, track.duration);
@@ -422,15 +535,15 @@ export async function getTrackLyrics(
                 plainLyrics: parsed.plainLyrics,
                 lines: parsed.lines
             };
-            saveToCache(lyricsObj);
+            await saveToCache(track, lyricsObj);
             return lyricsObj;
         }
     } catch (err) {
         console.warn("Local lyrics read error:", err);
     }
 
-    // 3. Third-party online fallback (LRCLIB), only if enabled
-    if (isLrclibFallbackEnabled()) {
+    // 3. Third-party online fallback (LRCLIB), only if offline mode is off and user opted in
+    if (canUseOnlineLyrics()) {
         try {
             const onlineResult = await fetchLrclib(
                 track.title,
@@ -453,7 +566,7 @@ export async function getTrackLyrics(
                     plainLyrics: parsed.plainLyrics || onlineResult.plainLyrics,
                     lines: parsed.lines
                 };
-                saveToCache(lyricsObj);
+                await saveToCache(track, lyricsObj);
                 return lyricsObj;
             }
         } catch (err: any) {
@@ -468,7 +581,11 @@ export async function getTrackLyrics(
 /**
  * Manually import an LRC file for a track (persisted to cache + sidecar .lrc file).
  */
-export async function importLyricsForTrack(track: Track, lrcText: string): Promise<SongLyrics> {
+export async function importLyricsForTrack(
+    track: Track,
+    lrcText: string,
+    overwrite = false
+): Promise<SongLyrics> {
     const parsed = parseLrc(lrcText, track.duration);
     const lyricsObj: SongLyrics = {
         trackPath: track.path,
@@ -479,18 +596,11 @@ export async function importLyricsForTrack(track: Track, lrcText: string): Promi
         lines: parsed.lines
     };
 
-    // Save to cache
-    saveToCache(lyricsObj);
-
     // Save as sidecar .lrc file next to the track on disk
-    try {
-        await invoke("save_lyrics_sidecar", {
-            path: track.path,
-            lyrics: lrcText
-        });
-    } catch (err) {
-        console.warn("Could not save sidecar .lrc file:", err);
-    }
+    await ipc.saveLyricsSidecar(track.id ?? null, track.path, lrcText, overwrite);
+
+    // Save to cache only after sidecar write succeeds
+    await saveToCache(track, lyricsObj);
 
     return lyricsObj;
 }

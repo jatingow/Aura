@@ -318,6 +318,34 @@ fn test_csp_and_capability_configuration() {
     let perm_strs: Vec<&str> = perms.iter().filter_map(|v| v.as_str()).collect();
     assert!(perm_strs.contains(&"global-shortcut:allow-register"));
     assert!(perm_strs.contains(&"global-shortcut:allow-unregister-all"));
-    assert!(perm_strs.contains(&"dialog:allow-open"));
+    assert!(!perm_strs.contains(&"dialog:allow-open"));
+    assert!(!perm_strs.contains(&"dialog:allow-save"));
     assert!(!perm_strs.contains(&"opener:default"));
+}
+
+#[test]
+fn test_revoked_directory_stays_revoked_after_restart() {
+    let storage = TempDirGuard::new("revocation_storage");
+    let music = TempDirGuard::new("revocation_music");
+    let path = music.path().join("track.mp3");
+    fs::write(&path, b"audio").unwrap();
+    let registry = storage.path().join("authorized.json");
+    let state = AuthorizedLibraryState::with_storage(registry.clone());
+    let canonical = state
+        .authorize_directory(&music.path().to_string_lossy())
+        .unwrap();
+    let (track_id, _) = state
+        .resolve_authorized_track(None, Some(&path.to_string_lossy()))
+        .unwrap();
+    state
+        .revoke_directory(&canonical.to_string_lossy())
+        .unwrap();
+    assert!(state
+        .resolve_authorized_track(Some(&track_id), Some(&path.to_string_lossy()))
+        .is_err());
+    let reopened = AuthorizedLibraryState::with_storage(registry);
+    assert!(reopened.authorized_directories().unwrap().is_empty());
+    assert!(reopened
+        .resolve_authorized_track(None, Some(&path.to_string_lossy()))
+        .is_err());
 }

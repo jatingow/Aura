@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-visualization-frame"
+description = "Enables the get_visualization_frame command without any pre-configured scope."
+commands.allow = ["get_visualization_frame"]
+
+[[permission]]
+identifier = "deny-get-visualization-frame"
+description = "Denies the get_visualization_frame command without any pre-configured scope."
+commands.deny = ["get_visualization_frame"]

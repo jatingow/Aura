@@ -1,17 +1,24 @@
+import { preferencesStorage, STORAGE_KEYS } from "../services/persistence";
 import { useState, useEffect, useRef, useMemo } from "react";
-import { Track, SongLyrics } from "../types";
+import { Track, SongLyrics, VisualizerMode } from "../types";
+import { AdvanceReason } from "../playbackController";
 import { formatTime } from "../utils";
 import { getTrackLyrics } from "../lyricsService";
 import Seekbar from "./Seekbar";
 import Artwork from "./Artwork";
+import AudioVisualizer from "./AudioVisualizer";
+import AudioInfoPanel from "./AudioInfoPanel";
+import PlaybackControls from "./shared/PlaybackControls";
+import VolumeControl from "./shared/VolumeControl";
+import QueuePanel, { QueueActions, QueueIcon } from "./shared/QueuePanel";
 
-interface FullScreenPlayerProps {
+interface FullScreenPlayerProps extends QueueActions {
     currentTrack: Track | null;
     albumArt: string | null;
     isPlaying: boolean;
     progress: number;
     togglePause: () => void;
-    playNext: () => void;
+    playNext: (reason?: AdvanceReason) => void;
     playPrev: () => void;
     handleSeek: (position: number) => void;
     volume: number;
@@ -25,9 +32,6 @@ interface FullScreenPlayerProps {
     toggleFavorite: () => void;
     onClose: () => void;
     notify?: (msg: string) => void;
-    queue?: Track[];
-    removeFromQueue?: (index: number) => void;
-    handlePlayTrack?: (track: Track) => void;
 }
 
 export type FullScreenLayout = "artwork" | "overlay" | "split" | "lyrics";
@@ -52,9 +56,8 @@ export default function FullScreenPlayer({
     toggleFavorite,
     onClose,
     notify,
-    queue = [],
-    removeFromQueue,
-    handlePlayTrack
+    queue,
+    removeFromQueue, moveInQueue, clearQueue, playQueuedTrack
 }: FullScreenPlayerProps) {
     // Layout selection (persisted in localStorage)
     const [layout, setLayout] = useState<FullScreenLayout>(() => {
@@ -66,11 +69,23 @@ export default function FullScreenPlayer({
     });
 
     useEffect(() => {
-        localStorage.setItem("aura_fullscreen_layout", layout);
+        preferencesStorage.setPreference(STORAGE_KEYS.FULLSCREEN_LAYOUT, layout);
     }, [layout]);
 
-    // Queue drawer state
+    // Queue drawer & Visualizer/Info state
     const [showQueueDrawer, setShowQueueDrawer] = useState(false);
+    const [showAudioInfo, setShowAudioInfo] = useState(false);
+    const [visualizerMode, setVisualizerMode] = useState<VisualizerMode>(() => {
+        const saved = localStorage.getItem("aura_visualizer_mode") as VisualizerMode;
+        if (saved && ["off", "spectrum", "waveform", "circular", "meters"].includes(saved)) {
+            return saved;
+        }
+        return "off";
+    });
+
+    useEffect(() => {
+        preferencesStorage.setPreference(STORAGE_KEYS.VISUALIZER_MODE, visualizerMode);
+    }, [visualizerMode]);
 
     // Auto-hide controls state (controls & top/bottom blur fade away when idle)
     const [controlsShown, setControlsShown] = useState(true);
@@ -182,32 +197,7 @@ export default function FullScreenPlayer({
         });
     }, [activeIndex, following, layout]);
 
-    // Keyboard navigation
-    useEffect(() => {
-        const handleKeyDown = (e: KeyboardEvent) => {
-            wakeControls();
-            if (e.key === "Escape") {
-                e.preventDefault();
-                if (showQueueDrawer) {
-                    setShowQueueDrawer(false);
-                } else {
-                    onClose();
-                }
-            } else if (e.code === "Space") {
-                e.preventDefault();
-                togglePause();
-            } else if (e.key === "ArrowLeft") {
-                e.preventDefault();
-                handleSeek(Math.max(0, progress - 5));
-            } else if (e.key === "ArrowRight") {
-                e.preventDefault();
-                handleSeek(Math.min(duration, progress + 5));
-            }
-        };
-
-        window.addEventListener("keydown", handleKeyDown);
-        return () => window.removeEventListener("keydown", handleKeyDown);
-    }, [progress, duration, isPlaying, onClose, togglePause, handleSeek, showQueueDrawer]);
+    // Keyboard navigation is centralized in App.tsx to prevent duplicate Space/shortcut handling.
 
     return (
         <div
@@ -452,6 +442,36 @@ export default function FullScreenPlayer({
                 </div>
             )}
 
+            {/* Audio Visualizer & Technical Info Overlay */}
+            {(visualizerMode !== "off" || showAudioInfo) && (
+                <div
+                    style={{
+                        position: "absolute",
+                        left: "48px",
+                        right: "48px",
+                        bottom: controlsShown ? "190px" : "100px",
+                        zIndex: 9,
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "10px",
+                        pointerEvents: "auto"
+                    }}
+                >
+                    {showAudioInfo && <AudioInfoPanel trackId={currentTrack?.id ?? null} />}
+                    {visualizerMode !== "off" && (
+                        <AudioVisualizer
+                            mode={visualizerMode}
+                            isPlaying={isPlaying}
+                            currentTrack={currentTrack}
+                            progress={currentProgress}
+                            duration={duration}
+                            onSeek={handleSeek}
+                            height={110}
+                        />
+                    )}
+                </div>
+            )}
+
             {/* --- 5. TOP BAR (Fades with controlsShown) --- */}
             <header style={{
                 position: "absolute",
@@ -541,46 +561,56 @@ export default function FullScreenPlayer({
 
                 {/* Right Top Actions */}
                 <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                    {/* Up Next Queue Toggle */}
-                    {queue.length > 0 && (
-                        <button
-                            onClick={() => setShowQueueDrawer(prev => !prev)}
-                            title={`Up Next (${queue.length})`}
-                            style={{
-                                display: "flex",
-                                alignItems: "center",
-                                gap: "6px",
-                                padding: "8px 14px",
-                                borderRadius: "14px",
-                                backgroundColor: showQueueDrawer ? "var(--primary)" : "rgba(0,0,0,0.35)",
-                                backdropFilter: "blur(16px)",
-                                border: "1px solid rgba(255,255,255,0.15)",
-                                color: showQueueDrawer ? "#0c0f14" : "rgba(255,255,255,0.8)",
-                                fontSize: "0.8rem",
-                                fontWeight: "700",
-                                cursor: "pointer"
-                            }}
-                        >
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="16" height="16">
-                                <line x1="8" y1="6" x2="21" y2="6"></line>
-                                <line x1="8" y1="12" x2="21" y2="12"></line>
-                                <line x1="8" y1="18" x2="21" y2="18"></line>
-                                <line x1="3" y1="6" x2="3.01" y2="6"></line>
-                                <line x1="3" y1="12" x2="3.01" y2="12"></line>
-                                <line x1="3" y1="18" x2="3.01" y2="18"></line>
-                            </svg>
-                            <span>Queue</span>
-                            <span style={{
-                                backgroundColor: showQueueDrawer ? "rgba(0,0,0,0.2)" : "var(--primary)",
-                                color: showQueueDrawer ? "#0c0f14" : "#0c0f14",
-                                borderRadius: "6px",
-                                padding: "1px 6px",
-                                fontSize: "0.72rem"
-                            }}>
-                                {queue.length}
-                            </span>
-                        </button>
-                    )}
+                    <select
+                        value={visualizerMode}
+                        onChange={(e) => setVisualizerMode(e.target.value as VisualizerMode)}
+                        aria-label="Visualizer Mode"
+                        style={{
+                            padding: "6px 10px",
+                            borderRadius: "10px",
+                            border: "1px solid rgba(255,255,255,0.18)",
+                            backgroundColor: "rgba(0,0,0,0.45)",
+                            color: "#ffffff",
+                            fontSize: "0.78rem",
+                            fontWeight: "600",
+                            cursor: "pointer"
+                        }}
+                    >
+                        <option value="off">Visualizer: Off</option>
+                        <option value="spectrum">Spectrum Bars</option>
+                        <option value="waveform">Waveform</option>
+                        <option value="circular">Circular</option>
+                        <option value="meters">Stereo Meters</option>
+                    </select>
+                    <button
+                        onClick={() => setShowAudioInfo((prev) => !prev)}
+                        title="Toggle Technical Audio Info"
+                        style={{
+                            padding: "6px 12px",
+                            borderRadius: "10px",
+                            border: "1px solid rgba(255,255,255,0.18)",
+                            backgroundColor: showAudioInfo ? "var(--primary)" : "rgba(0,0,0,0.45)",
+                            color: showAudioInfo ? "#0c0f14" : "#ffffff",
+                            fontSize: "0.78rem",
+                            fontWeight: "700",
+                            cursor: "pointer"
+                        }}
+                    >
+                        Audio Info
+                    </button>
+                    {/* Always available, even before adding tracks. */}
+                    <button
+                        className="playback-mode-button fullscreen-queue-toggle"
+                        onClick={() => setShowQueueDrawer(prev => !prev)}
+                        title={`Queue (${queue.length})`}
+                        aria-label={`Queue, ${queue.length} tracks`}
+                        aria-expanded={showQueueDrawer}
+                        aria-controls={showQueueDrawer ? "fullscreen-queue" : undefined}
+                    >
+                        <QueueIcon />
+                        <span>Queue</span>
+                        {queue.length > 0 && <span className="queue-count">{queue.length}</span>}
+                    </button>
 
                     {/* Favorite Heart */}
                     <button
@@ -854,228 +884,39 @@ export default function FullScreenPlayer({
                         <div style={{ width: "200px" }} />
 
                         {/* Central transport buttons */}
-                        <div style={{ display: "flex", alignItems: "center", gap: "18px" }}>
-                            {/* Shuffle */}
-                            <button
-                                onClick={() => setShuffle(!shuffle)}
-                                title={`Shuffle: ${shuffle ? "On" : "Off"}`}
-                                style={{
-                                    color: shuffle ? "var(--primary)" : "rgba(255,255,255,0.5)",
-                                    padding: "8px",
-                                    cursor: "pointer"
-                                }}
-                            >
-                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="18" height="18">
-                                    <polyline points="16 3 21 3 21 8"></polyline>
-                                    <line x1="4" y1="20" x2="21" y2="3"></line>
-                                    <polyline points="21 16 21 21 16 21"></polyline>
-                                    <line x1="15" y1="15" x2="21" y2="21"></line>
-                                    <line x1="4" y1="4" x2="9" y2="9"></line>
-                                </svg>
-                            </button>
-
-                            {/* Previous Track */}
-                            <button
-                                onClick={playPrev}
-                                title="Previous Track"
-                                style={{
-                                    color: "rgba(255,255,255,0.85)",
-                                    padding: "8px",
-                                    cursor: "pointer"
-                                }}
-                            >
-                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" width="22" height="22">
-                                    <polygon points="19 20 9 12 19 4 19 20"></polygon>
-                                    <line x1="5" y1="19" x2="5" y2="5"></line>
-                                </svg>
-                            </button>
-
-                            {/* Big Play / Pause Button */}
-                            <button
-                                onClick={togglePause}
-                                title={isPlaying ? "Pause" : "Play"}
-                                style={{
-                                    width: "56px",
-                                    height: "56px",
-                                    borderRadius: "50%",
-                                    backgroundColor: "var(--primary)",
-                                    color: "#0c0f14",
-                                    display: "flex",
-                                    alignItems: "center",
-                                    justifyContent: "center",
-                                    boxShadow: "0 8px 24px rgba(0, 229, 204, 0.45)",
-                                    cursor: "pointer",
-                                    transition: "transform 0.15s ease"
-                                }}
-                                onMouseOver={e => e.currentTarget.style.transform = "scale(1.06)"}
-                                onMouseOut={e => e.currentTarget.style.transform = "scale(1)"}
-                            >
-                                {isPlaying ? (
-                                    <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
-                                        <rect x="6" y="4" width="4" height="16" rx="1"></rect>
-                                        <rect x="14" y="4" width="4" height="16" rx="1"></rect>
-                                    </svg>
-                                ) : (
-                                    <svg viewBox="0 0 24 24" fill="currentColor" width="24" height="24" style={{ marginLeft: "3px" }}>
-                                        <polygon points="6 4 20 12 6 20 6 4"></polygon>
-                                    </svg>
-                                )}
-                            </button>
-
-                            {/* Next Track */}
-                            <button
-                                onClick={playNext}
-                                title="Next Track"
-                                style={{
-                                    color: "rgba(255,255,255,0.85)",
-                                    padding: "8px",
-                                    cursor: "pointer"
-                                }}
-                            >
-                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" width="22" height="22">
-                                    <polygon points="5 4 15 12 5 20 5 4"></polygon>
-                                    <line x1="19" y1="5" x2="19" y2="19"></line>
-                                </svg>
-                            </button>
-
-                            {/* Repeat */}
-                            <button
-                                onClick={() => setRepeat(repeat === "off" ? "all" : repeat === "all" ? "one" : "off")}
-                                title={`Repeat: ${repeat}`}
-                                style={{
-                                    color: repeat !== "off" ? "var(--primary)" : "rgba(255,255,255,0.5)",
-                                    padding: "8px",
-                                    cursor: "pointer"
-                                }}
-                            >
-                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="18" height="18">
-                                    <polyline points="17 1 21 5 17 9"></polyline>
-                                    <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
-                                    <polyline points="7 23 3 19 7 15"></polyline>
-                                    <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
-                                </svg>
-                            </button>
-                        </div>
+                        <PlaybackControls
+                            isPlaying={isPlaying}
+                            shuffle={shuffle}
+                            setShuffle={setShuffle}
+                            repeat={repeat}
+                            setRepeat={setRepeat}
+                            togglePause={togglePause}
+                            playNext={playNext}
+                            playPrev={playPrev}
+                            variant="fullscreen"
+                        />
 
                         {/* Volume slider right */}
-                        <div style={{ display: "flex", alignItems: "center", gap: "8px", width: "200px", justifyContent: "flex-end" }}>
-                            <button
-                                onClick={toggleMute}
-                                style={{ color: "rgba(255,255,255,0.75)", padding: "6px", cursor: "pointer" }}
-                                title={volume === 0 ? "Unmute" : "Mute"}
-                            >
-                                {volume === 0 ? (
-                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="18" height="18">
-                                        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-                                        <line x1="23" y1="9" x2="17" y2="15"></line>
-                                        <line x1="17" y1="9" x2="23" y2="15"></line>
-                                    </svg>
-                                ) : (
-                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="18" height="18">
-                                        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-                                        <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-                                    </svg>
-                                )}
-                            </button>
-                            <input
-                                type="range"
-                                min="0"
-                                max="100"
-                                value={volume}
-                                onChange={handleVolumeChange}
-                                className="scrubber-slider"
-                                style={{
-                                    width: "90px",
-                                    height: "4px",
-                                    background: `linear-gradient(to right, var(--primary) ${volume}%, rgba(255,255,255,0.2) ${volume}%)`
-                                }}
-                            />
-                        </div>
+                        <VolumeControl
+                            volume={volume}
+                            handleVolumeChange={handleVolumeChange}
+                            toggleMute={toggleMute}
+                            variant="fullscreen"
+                        />
                     </div>
                 </div>
             </footer>
 
-            {/* --- 8. UP NEXT QUEUE SLIDING DRAWER --- */}
-            {showQueueDrawer && (
-                <div style={{
-                    position: "absolute",
-                    top: 0,
-                    right: 0,
-                    bottom: 0,
-                    width: "360px",
-                    maxWidth: "85vw",
-                    backgroundColor: "rgba(10, 14, 20, 0.88)",
-                    backdropFilter: "blur(28px)",
-                    WebkitBackdropFilter: "blur(28px)",
-                    borderLeft: "1px solid rgba(255,255,255,0.14)",
-                    zIndex: 100,
-                    display: "flex",
-                    flexDirection: "column",
-                    padding: "24px 20px",
-                    boxShadow: "-12px 0 40px rgba(0,0,0,0.6)"
-                }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "18px" }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                            <h3 style={{ fontSize: "1.1rem", fontWeight: "700", color: "#ffffff", margin: 0 }}>
-                                Up Next
-                            </h3>
-                            <span style={{ fontSize: "0.76rem", color: "var(--primary)", fontWeight: "700" }}>
-                                ({queue.length})
-                            </span>
-                        </div>
-                        <button
-                            onClick={() => setShowQueueDrawer(false)}
-                            style={{ color: "rgba(255,255,255,0.6)", padding: "4px", cursor: "pointer" }}
-                        >
-                            ✕
-                        </button>
-                    </div>
-
-                    <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "8px" }}>
-                        {queue.map((track, idx) => (
-                            <div
-                                key={`${track.path}-${idx}`}
-                                onClick={() => {
-                                    handlePlayTrack?.(track);
-                                    setShowQueueDrawer(false);
-                                }}
-                                style={{
-                                    display: "flex",
-                                    alignItems: "center",
-                                    justifyContent: "space-between",
-                                    padding: "8px 12px",
-                                    borderRadius: "10px",
-                                    backgroundColor: "rgba(255,255,255,0.05)",
-                                    border: "1px solid rgba(255,255,255,0.08)",
-                                    cursor: "pointer",
-                                    transition: "background 0.15s ease"
-                                }}
-                                onMouseOver={e => e.currentTarget.style.backgroundColor = "rgba(255,255,255,0.12)"}
-                                onMouseOut={e => e.currentTarget.style.backgroundColor = "rgba(255,255,255,0.05)"}
-                            >
-                                <div style={{ overflow: "hidden", minWidth: 0, flex: 1, paddingRight: "8px" }}>
-                                    <div style={{ fontSize: "0.88rem", fontWeight: "600", color: "#ffffff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                                        {track.title}
-                                    </div>
-                                    <div style={{ fontSize: "0.76rem", color: "rgba(255,255,255,0.6)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                                        {track.artist}
-                                    </div>
-                                </div>
-                                <button
-                                    onClick={(e) => {
-                                        e.stopPropagation();
-                                        removeFromQueue?.(idx);
-                                    }}
-                                    style={{ color: "rgba(255,255,255,0.5)", padding: "4px", cursor: "pointer" }}
-                                    title="Remove from queue"
-                                >
-                                    ✕
-                                </button>
-                            </div>
-                        ))}
-                    </div>
-                </div>
-            )}
+            {showQueueDrawer && <QueuePanel
+                id="fullscreen-queue"
+                variant="fullscreen"
+                queue={queue}
+                removeFromQueue={removeFromQueue}
+                moveInQueue={moveInQueue}
+                clearQueue={clearQueue}
+                playQueuedTrack={playQueuedTrack}
+                onClose={() => setShowQueueDrawer(false)}
+            />}
         </div>
     );
 }

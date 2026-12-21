@@ -1,16 +1,20 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Track } from "../types";
+import { AdvanceReason } from "../playbackController";
 import { formatTime } from "../utils";
 import Seekbar from "./Seekbar";
 import Artwork from "./Artwork";
+import PlaybackControls from "./shared/PlaybackControls";
+import VolumeControl from "./shared/VolumeControl";
+import QueuePanel, { QueueActions, QueueIcon } from "./shared/QueuePanel";
 
-interface PlayerDockProps {
+interface PlayerDockProps extends QueueActions {
     currentTrack: Track | null;
     albumArt: string | null;
     isPlaying: boolean;
     progress: number;
     togglePause: () => void;
-    playNext: () => void;
+    playNext: (reason?: AdvanceReason) => void;
     playPrev: () => void;
     handleSeek: (position: number) => void;
     volume: number;
@@ -59,7 +63,8 @@ export default function PlayerDock({
     showLyrics = false,
     toggleLyrics,
     isFullScreen = false,
-    toggleFullScreen
+    toggleFullScreen,
+    queue, removeFromQueue, moveInQueue, clearQueue, playQueuedTrack
 }: PlayerDockProps) {
     const [scrubDisplay, setScrubDisplay] = useState<{ isScrubbing: boolean; value: number; holdUntil: number }>({
         isScrubbing: false,
@@ -67,6 +72,26 @@ export default function PlayerDock({
         holdUntil: 0
     });
     const [showSleepMenu, setShowSleepMenu] = useState(false);
+    const [showQueue, setShowQueue] = useState(false);
+    const queueAnchor = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        if (!showQueue) return;
+        const closeOutside = (event: MouseEvent) => {
+            if (!queueAnchor.current?.contains(event.target as Node)) setShowQueue(false);
+        };
+        const closeOnEscape = (event: KeyboardEvent) => {
+            if (event.key === "Escape") setShowQueue(false);
+        };
+        document.addEventListener("mousedown", closeOutside);
+        document.addEventListener("keydown", closeOnEscape);
+        return () => {
+            document.removeEventListener("mousedown", closeOutside);
+            document.removeEventListener("keydown", closeOnEscape);
+        };
+    }, [showQueue]);
+    useEffect(() => {
+        if (isFullScreen) setShowQueue(false);
+    }, [isFullScreen]);
     const [sleepTimerTab, setSleepTimerTab] = useState<"time" | "tracks">("time");
     const [customMinutes, setCustomMinutes] = useState("");
     const [customTracks, setCustomTracks] = useState("");
@@ -83,7 +108,7 @@ export default function PlayerDock({
     };
 
     return (
-        <footer style={{
+        <footer className="player-dock" style={{
             height: "90px",
             backgroundColor: "var(--now-playing-bg)",
             backdropFilter: "blur(24px)",
@@ -91,12 +116,14 @@ export default function PlayerDock({
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
-            padding: "0 28px",
+            padding: "0 20px",
+            gap: "12px",
+            flexShrink: 0,
             zIndex: 100,
             position: "relative"
         }}>
             {/* --- LEFT: TRACK INFO & COVER ART --- */}
-            <div style={{ display: "flex", alignItems: "center", gap: "14px", width: "280px", minWidth: 0 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "12px", flex: "1 1 240px", maxWidth: "280px", minWidth: 0 }}>
                 <Artwork
                     src={albumArt}
                     alt={currentTrack?.title || "Album Art"}
@@ -152,97 +179,47 @@ export default function PlayerDock({
                 display: "flex",
                 flexDirection: "column",
                 alignItems: "center",
-                flex: 1,
+                flex: "2 1 360px",
+                minWidth: "330px",
                 maxWidth: "640px",
                 gap: "6px"
             }}>
                 {/* Media Buttons */}
-                <div style={{ display: "flex", alignItems: "center", gap: "22px" }}>
-                    {/* Shuffle */}
-                    <button
-                        onClick={() => setShuffle(!shuffle)}
-                        title={shuffle ? "Shuffle: On" : "Shuffle: Off"}
-                        className="icon-btn"
-                        style={{ color: shuffle ? "var(--primary)" : "var(--text-muted)" }}
-                    >
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="16" height="16">
-                            <polyline points="16 3 21 3 21 8"></polyline>
-                            <line x1="4" y1="20" x2="21" y2="3"></line>
-                            <polyline points="21 16 21 21 16 21"></polyline>
-                            <line x1="15" y1="15" x2="21" y2="21"></line>
-                            <line x1="4" y1="4" x2="9" y2="9"></line>
-                        </svg>
-                    </button>
-
-                    {/* Previous */}
-                    <button
-                        onClick={playPrev}
-                        title="Previous Track"
-                        className="icon-btn"
-                    >
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" width="20" height="20">
-                            <polygon points="19 20 9 12 19 4 19 20"></polygon>
-                            <line x1="5" y1="19" x2="5" y2="5"></line>
-                        </svg>
-                    </button>
-
-                    {/* Big Circular Cyan Play/Pause Button */}
-                    <button
-                        onClick={togglePause}
-                        title={isPlaying ? "Pause" : "Play"}
-                        style={{
-                            width: "44px",
-                            height: "44px",
-                            borderRadius: "50%",
-                            backgroundColor: "var(--primary)",
-                            color: "#0c0f14",
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            boxShadow: "0 4px 18px var(--primary-glow)",
-                            transition: "transform 0.15s ease"
-                        }}
-                        onMouseOver={e => e.currentTarget.style.transform = "scale(1.08)"}
-                        onMouseOut={e => e.currentTarget.style.transform = "scale(1)"}
-                    >
-                        {isPlaying ? (
-                            <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18">
-                                <rect x="6" y="4" width="4" height="16" rx="1"></rect>
-                                <rect x="14" y="4" width="4" height="16" rx="1"></rect>
-                            </svg>
-                        ) : (
-                            <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20" style={{ marginLeft: "2px" }}>
-                                <polygon points="6 4 20 12 6 20 6 4"></polygon>
-                            </svg>
-                        )}
-                    </button>
-
-                    {/* Next */}
-                    <button
-                        onClick={playNext}
-                        title="Next Track"
-                        className="icon-btn"
-                    >
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" width="20" height="20">
-                            <polygon points="5 4 15 12 5 20 5 4"></polygon>
-                            <line x1="19" y1="5" x2="19" y2="19"></line>
-                        </svg>
-                    </button>
-
-                    {/* Repeat */}
-                    <button
-                        onClick={() => setRepeat(repeat === "off" ? "all" : repeat === "all" ? "one" : "off")}
-                        title={`Repeat: ${repeat}`}
-                        className="icon-btn"
-                        style={{ color: repeat !== "off" ? "var(--primary)" : "var(--text-muted)" }}
-                    >
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="16" height="16">
-                            <polyline points="17 1 21 5 17 9"></polyline>
-                            <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
-                            <polyline points="7 23 3 19 7 15"></polyline>
-                            <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
-                        </svg>
-                    </button>
+                <div className="dock-transport">
+                    <PlaybackControls
+                        isPlaying={isPlaying}
+                        shuffle={shuffle}
+                        setShuffle={setShuffle}
+                        repeat={repeat}
+                        setRepeat={setRepeat}
+                        togglePause={togglePause}
+                        playNext={playNext}
+                        playPrev={playPrev}
+                        variant="dock"
+                    />
+                    <div ref={queueAnchor} className="dock-queue-anchor">
+                        <button
+                            className="playback-mode-button"
+                            title={`Queue (${queue.length})`}
+                            aria-label={`Queue, ${queue.length} tracks`}
+                            aria-expanded={showQueue}
+                            aria-controls={showQueue ? "dock-queue" : undefined}
+                            onClick={() => { setShowSleepMenu(false); setShowQueue(previous => !previous); }}
+                        >
+                            <QueueIcon />
+                            <span>Queue</span>
+                            {queue.length > 0 && <span className="queue-count">{queue.length}</span>}
+                        </button>
+                        {showQueue && <QueuePanel
+                            id="dock-queue"
+                            queue={queue}
+                            removeFromQueue={removeFromQueue}
+                            moveInQueue={moveInQueue}
+                            clearQueue={clearQueue}
+                            playQueuedTrack={playQueuedTrack}
+                            onClose={() => setShowQueue(false)}
+                        />}
+                    </div>
                 </div>
 
                 {/* SEEKBAR ROW (PROPER POSITION) */}
@@ -268,11 +245,11 @@ export default function PlayerDock({
             </div>
 
             {/* --- RIGHT: SLEEP TIMER, VOLUME & EXPLORER --- */}
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: "18px", width: "280px" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: "10px", flex: "0 0 auto" }}>
                 {/* Sleep Timer Button with Popover */}
                 <div style={{ position: "relative" }}>
                     <button
-                        onClick={() => setShowSleepMenu(!showSleepMenu)}
+                        onClick={() => { setShowQueue(false); setShowSleepMenu(!showSleepMenu); }}
                         title={
                             sleepTimerTracksRemaining !== null
                                 ? `Sleep Timer: ${sleepTimerTracksRemaining} ${sleepTimerTracksRemaining === 1 ? "track" : "tracks"} remaining`
@@ -631,34 +608,12 @@ export default function PlayerDock({
                 )}
 
                 {/* Volume Slider Group */}
-                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                    <button onClick={toggleMute} className="icon-btn" title={volume === 0 ? "Unmute" : "Mute"}>
-                        {volume === 0 ? (
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="16" height="16">
-                                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-                                <line x1="23" y1="9" x2="17" y2="15"></line>
-                                <line x1="17" y1="9" x2="23" y2="15"></line>
-                            </svg>
-                        ) : (
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="16" height="16">
-                                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-                                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-                            </svg>
-                        )}
-                    </button>
-                    <input
-                        type="range"
-                        min="0"
-                        max="100"
-                        value={volume}
-                        onChange={handleVolumeChange}
-                        className="scrubber-slider"
-                        style={{
-                            width: "80px",
-                            background: `linear-gradient(to right, var(--primary) ${volume}%, var(--slider-track) ${volume}%)`
-                        }}
-                    />
-                </div>
+                <VolumeControl
+                    volume={volume}
+                    handleVolumeChange={handleVolumeChange}
+                    toggleMute={toggleMute}
+                    variant="dock"
+                />
             </div>
         </footer>
     );

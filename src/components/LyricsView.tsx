@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef, useMemo } from "react";
-import { open } from "@tauri-apps/plugin-dialog";
+import { ipc, formatIpcError } from "../services/ipc";
 import { Track, SongLyrics } from "../types";
 import { formatTime } from "../utils";
-import { getTrackLyrics, importLyricsForTrack } from "../lyricsService";
+import { getTrackLyrics, importLyricsForTrack, getLyricsOffset, setLyricsOffset } from "../lyricsService";
 import Artwork from "./Artwork";
 
 interface LyricsViewProps {
@@ -53,20 +53,22 @@ export default function LyricsView({
             setLyricOffset(0);
             return;
         }
-        const key = `aura_lyric_offset_${currentTrack.path}`;
-        const saved = localStorage.getItem(key);
-        setLyricOffset(saved ? parseInt(saved, 10) : 0);
+        let current = true;
+        setLyricOffset(0);
+        void getLyricsOffset(currentTrack).then(offset => { if (current) setLyricOffset(offset); })
+            .catch(err => console.warn("Lyrics offset lookup failed:", err));
         setSearchOpen(false);
         setSearchQuery("");
         setFollowing(true);
-    }, [currentTrack?.path]);
+        return () => { current = false; };
+    }, [currentTrack?.path, currentTrack?.id]);
 
-    // Save offset to localStorage
     const updateOffset = (newOffset: number) => {
-        setLyricOffset(newOffset);
-        if (currentTrack) {
-            localStorage.setItem(`aura_lyric_offset_${currentTrack.path}`, String(newOffset));
-        }
+        const bounded = Math.max(-60_000, Math.min(60_000, newOffset));
+        setLyricOffset(bounded);
+        if (currentTrack) void setLyricsOffset(currentTrack, bounded).catch(err => {
+            notify?.(`Could not save lyrics offset: ${formatIpcError(err)}`);
+        });
     };
 
     // Load lyrics whenever currentTrack changes
@@ -132,44 +134,41 @@ export default function LyricsView({
         }
     };
 
-    // Import local .lrc file
+    // Import local .lrc / .txt file via scoped Rust validation command
+    const saveImportedLyrics = async (text: string) => {
+        if (!currentTrack) return;
+        try {
+            const imported = await importLyricsForTrack(currentTrack, text, false);
+            setLyrics(imported);
+            setViewMode(imported.isSynced ? "synced" : "plain");
+            notify?.("Lyrics imported and saved as sidecar .lrc!");
+        } catch (err) {
+            const msg = String(err);
+            if (msg.includes("LYRICS_FILE_EXISTS")) {
+                const confirmed = window.confirm(
+                    "A sidecar .lrc lyrics file already exists for this track. Overwrite it?"
+                );
+                if (confirmed) {
+                    const imported = await importLyricsForTrack(currentTrack, text, true);
+                    setLyrics(imported);
+                    setViewMode(imported.isSynced ? "synced" : "plain");
+                    notify?.("Existing sidecar .lrc overwritten with imported lyrics.");
+                } else {
+                    notify?.("Lyrics import cancelled; existing .lrc file was preserved.");
+                }
+            } else {
+                notify?.(`Could not save lyrics: ${msg}`);
+            }
+        }
+    };
+
     const handleImportLrc = async () => {
         if (!currentTrack) return;
         try {
-            const selected = await open({
-                multiple: false,
-                filters: [{ name: "LRC Lyrics File", extensions: ["lrc", "txt"] }]
-            });
-
-            if (selected && typeof selected === "string") {
-                // Tauri 2 gives the path or file string
-                const response = await fetch(selected.startsWith("file://") ? selected : `file://${selected}`);
-                const text = await response.text();
-
-                if (text && text.trim()) {
-                    const imported = await importLyricsForTrack(currentTrack, text);
-                    setLyrics(imported);
-                    setViewMode(imported.isSynced ? "synced" : "plain");
-                    notify?.("Lyrics imported and saved as sidecar .lrc!");
-                }
-            }
+            const text = await ipc.importLyricsFile();
+            if (text && text.trim()) await saveImportedLyrics(text);
         } catch (e) {
-            // Fallback: create hidden input element for webview file picker
-            const input = document.createElement("input");
-            input.type = "file";
-            input.accept = ".lrc,.txt";
-            input.onchange = async () => {
-                const file = input.files?.[0];
-                if (!file) return;
-                const text = await file.text();
-                if (text && text.trim()) {
-                    const imported = await importLyricsForTrack(currentTrack, text);
-                    setLyrics(imported);
-                    setViewMode(imported.isSynced ? "synced" : "plain");
-                    notify?.("Lyrics imported and saved!");
-                }
-            };
-            input.click();
+            notify?.(`Could not import lyrics file: ${formatIpcError(e)}`);
         }
     };
 

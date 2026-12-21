@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { Track, theme } from "../types";
+import { PlaylistSummary, Track, theme } from "../types";
+import { ipc } from "../services/ipc";
 
 interface ContextMenuProps {
     x: number;
@@ -13,6 +13,8 @@ interface ContextMenuProps {
     isFavorite: boolean;
     toggleFavorite: (path: string) => void;
     onViewLyrics?: (track: Track) => void;
+    playlists?: PlaylistSummary[];
+    onAddToPlaylist?: (playlistId: number, track: Track) => void;
 }
 
 export default function ContextMenu({
@@ -25,7 +27,9 @@ export default function ContextMenu({
     addToQueue,
     isFavorite,
     toggleFavorite,
-    onViewLyrics
+    onViewLyrics,
+    playlists = [],
+    onAddToPlaylist
 }: ContextMenuProps) {
     const menuRef = useRef<HTMLDivElement>(null);
 
@@ -49,7 +53,7 @@ export default function ContextMenu({
 
     const handleShowInExplorer = async () => {
         try {
-            await invoke("show_in_explorer", { path: track.path });
+            await ipc.showInExplorer(track.id ?? null, track.path);
             closeMenu();
         } catch (error) {
             console.error("Could not open File Explorer:", error);
@@ -65,6 +69,15 @@ export default function ContextMenu({
             label: isFavorite ? "Remove from Liked" : "Add to Liked",
             action: () => { toggleFavorite(track.path); closeMenu(); }
         },
+        ...(onAddToPlaylist && playlists.length > 0
+            ? playlists.slice(0, 5).map((pl) => ({
+                  label: `+ Playlist: ${pl.name}`,
+                  action: () => {
+                      onAddToPlaylist(pl.id, track);
+                      closeMenu();
+                  }
+              }))
+            : []),
         { divider: true },
         { label: "Show in File Explorer", action: handleShowInExplorer },
     ];

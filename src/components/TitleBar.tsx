@@ -1,26 +1,28 @@
 import { useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { ipc } from "../services/ipc";
 
 export default function TitleBar() {
     const [isFullscreen, setIsFullscreen] = useState(false);
 
     const handleMinimize = async () => {
-        try { await invoke("minimize_window"); } catch (e) {}
+        try { await ipc.minimizeWindow(); } catch (e) { console.error("Minimize failed:", e); }
     };
 
     const handleMaximize = async () => {
-        try { await invoke("maximize_window"); } catch (e) {}
+        try { await ipc.maximizeWindow(); } catch (e) { console.error("Maximize failed:", e); }
     };
 
     const handleClose = async () => {
-        try { await invoke("close_window"); } catch (e) {}
+        try { await ipc.closeWindow(); } catch (e) { console.error("Close failed:", e); }
     };
 
     const handleToggleFullscreen = async () => {
         try {
-            const fs = await invoke<boolean>("toggle_fullscreen");
+            const fs = await ipc.toggleFullscreen();
             setIsFullscreen(fs);
-        } catch (e) {}
+        } catch (e) {
+            console.error("Fullscreen toggle failed:", e);
+        }
     };
 
     return (

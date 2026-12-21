@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-queue-next-gapless"
+description = "Enables the queue_next_gapless command without any pre-configured scope."
+commands.allow = ["queue_next_gapless"]
+
+[[permission]]
+identifier = "deny-queue-next-gapless"
+description = "Denies the queue_next_gapless command without any pre-configured scope."
+commands.deny = ["queue_next_gapless"]

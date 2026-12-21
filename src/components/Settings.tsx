@@ -1,12 +1,26 @@
-import { useState } from "react";
-import { open } from "@tauri-apps/plugin-dialog";
-import { invoke } from "@tauri-apps/api/core";
-import { BaseTheme, AccentColor, ACCENT_COLORS, Track } from "../types";
-import { isLrclibFallbackEnabled, setLrclibFallbackEnabled, clearLyricsCache, getCachedLyricsCount } from "../lyricsService";
+import { useState, useEffect } from "react";
+import { ipc, formatIpcError } from "../services/ipc";
+import { AudioDeviceInfo, BaseTheme, AccentColor, ACCENT_COLORS, DspConfig, MusicFolderRecord, ReplayGainMode, ScanProgressEvent, Track } from "../types";
+import EqualizerPanel from "./EqualizerPanel";
+import { clearArtworkCache } from "../utils";
+import {
+    isOfflineModeEnabled,
+    setOfflineModeEnabled,
+    isLrclibFallbackEnabled,
+    setLrclibFallbackEnabled,
+    clearLyricsCache,
+    getCachedLyricsCount
+} from "../lyricsService";
 
 interface SettingsProps {
     scanPath: string;
     setScanPath: (val: string) => void;
+    musicFolders: MusicFolderRecord[];
+    onAddFolder: () => Promise<string | null>;
+    onRemoveFolder: (folderId: number) => Promise<void>;
+    onCancelScan: () => Promise<void>;
+    scanProgress: ScanProgressEvent | null;
+    onRefreshLibrary: () => Promise<void>;
     isScanning: boolean;
     handleScan: () => void;
     baseTheme: BaseTheme;
@@ -16,12 +30,20 @@ interface SettingsProps {
     fadeDuration: number;
     setFadeDuration: (ms: number) => void;
     tracks: Track[];
+    onClearHistory: () => void;
+    onRefreshDspConfig?: () => void;
     notify: (msg: string) => void;
 }
 
 export default function Settings({
-    scanPath,
-    setScanPath,
+    scanPath: _scanPath,
+    setScanPath: _setScanPath,
+    musicFolders,
+    onAddFolder,
+    onRemoveFolder,
+    onCancelScan,
+    scanProgress,
+    onRefreshLibrary: _onRefreshLibrary,
     isScanning,
     handleScan,
     baseTheme,
@@ -31,31 +53,127 @@ export default function Settings({
     fadeDuration,
     setFadeDuration,
     tracks,
+    onClearHistory,
+    onRefreshDspConfig,
     notify
 }: SettingsProps) {
+    const [autoWatch, setAutoWatch] = useState(true);
+    const [audioDevices, setAudioDevices] = useState<AudioDeviceInfo[]>([]);
+    const [selectedDeviceId, setSelectedDeviceId] = useState<string>("default");
+    const [dspConfig, setDspConfig] = useState<DspConfig>({
+        eq: {
+            enabled: false,
+            preamp_db: 0,
+            gains_db: new Array(10).fill(0),
+            active_preset: "Flat"
+        },
+        replay_gain_mode: "disabled",
+        gapless_enabled: true,
+        crossfade_secs: 0,
+        visualizer_active: false,
+        visualizer_smoothing: 0.65,
+        visualizer_sensitivity: 1.0
+    });
+
+    useEffect(() => {
+        void ipc
+            .getDspConfig()
+            .then(setDspConfig)
+            .catch(() => {});
+    }, []);
+
+    const handleUpdateDspConfig = (next: DspConfig) => {
+        setDspConfig(next);
+        void ipc
+            .updateDspConfig(next)
+            .then((updated) => {
+                setDspConfig(updated);
+                onRefreshDspConfig?.();
+            })
+            .catch((err) => notify(`DSP update error: ${formatIpcError(err)}`));
+    };
+
+    const handleResetDspDefaults = () => {
+        const defaults: DspConfig = {
+            eq: {
+                enabled: false,
+                preamp_db: 0,
+                gains_db: new Array(10).fill(0),
+                active_preset: "Flat"
+            },
+            replay_gain_mode: "disabled",
+            gapless_enabled: true,
+            crossfade_secs: 0,
+            visualizer_active: false,
+            visualizer_smoothing: 0.65,
+            visualizer_sensitivity: 1.0
+        };
+        handleUpdateDspConfig(defaults);
+        notify("Audio DSP settings reset to defaults.");
+    };
+    const [closeToTray, setCloseToTray] = useState(false);
+    const [notifyTrackChange, setNotifyTrackChange] = useState(false);
+    const [notifyTrackDetails, setNotifyTrackDetails] = useState(true);
+
+    const loadAudioDevices = async () => {
+        try {
+            const list = await ipc.listAudioDevices();
+            setAudioDevices(list);
+        } catch (err) {
+            console.warn("Could not list audio devices:", err);
+        }
+    };
+
+    useEffect(() => {
+        void ipc.getAutoWatch().then(setAutoWatch).catch(() => {});
+        void loadAudioDevices();
+        void ipc.getSetting("preferred_audio_device").then((v) => {
+            if (v) setSelectedDeviceId(v);
+        }).catch(() => {});
+        void ipc.getSetting("close_to_tray").then((v) => {
+            setCloseToTray(v === "true");
+        }).catch(() => {});
+        void ipc.getSetting("notify_track_change").then((v) => {
+            setNotifyTrackChange(v === "true");
+        }).catch(() => {});
+        void ipc.getSetting("notify_track_details").then((v) => {
+            setNotifyTrackDetails(v !== "false");
+        }).catch(() => {});
+    }, []);
+
     async function handleBrowse() {
         try {
-            const selectedPath = await open({
-                directory: true,
-                multiple: false,
-                title: "Select Music Folder",
-                defaultPath: scanPath
-            });
-
-            if (selectedPath && typeof selectedPath === "string") {
-                setScanPath(selectedPath);
+            if (await onAddFolder()) {
+                notify("Music folder authorized and added.");
             }
         } catch (error) {
-            console.error("Failed to open dialog:", error);
+            console.error("Failed to select/authorize music folder:", error);
+            notify(`Could not authorize music folder: ${formatIpcError(error)}`);
+        }
+    }
+
+    async function handleBackupDb() {
+        try {
+            if (await ipc.backupDatabase()) notify("Library database backed up successfully.");
+        } catch (error) {
+            notify(`Backup failed: ${formatIpcError(error)}`);
+        }
+    }
+
+    async function handleRestoreDb() {
+        try {
+            if (await ipc.restoreDatabase()) notify("Database restored. Restarting Aura.");
+        } catch (error) {
+            notify(`Restore failed: ${formatIpcError(error)}`);
         }
     }
 
     const handleRefreshAudio = async () => {
         try {
-            await invoke("refresh_audio_device");
+            await ipc.refreshAudioDevice();
             notify("Audio output device refreshed successfully.");
         } catch (err) {
-            notify(`Audio refresh error: ${String(err)}`);
+            notify(`Audio refresh error: ${formatIpcError(err)}`);
         }
     };
 
@@ -64,8 +182,16 @@ export default function Settings({
     const uniqueArtists = new Set(tracks.map(t => t.artist)).size;
     const uniqueAlbums = new Set(tracks.map(t => t.album)).size;
 
+    const [offlineMode, setOfflineMode] = useState(() => isOfflineModeEnabled());
     const [lrclibEnabled, setLrclibEnabled] = useState(() => isLrclibFallbackEnabled());
-    const [cachedCount, setCachedCount] = useState(() => getCachedLyricsCount());
+    useEffect(() => {
+        const syncPrivacy = () => { setOfflineMode(isOfflineModeEnabled()); setLrclibEnabled(isLrclibFallbackEnabled()); };
+        window.addEventListener("aura-preferences-ready", syncPrivacy);
+        return () => window.removeEventListener("aura-preferences-ready", syncPrivacy);
+    }, []);
+    const [cachedCount, setCachedCount] = useState(0);
+    useEffect(() => { void getCachedLyricsCount().then(setCachedCount).catch(() => {}); }, []);
+    const historyCount = tracks.filter(t => (t.playCount || 0) > 0 || t.lastPlayed).length;
 
     return (
         <main className="glass-panel" style={{
@@ -252,93 +378,374 @@ export default function Settings({
                     </div>
                 </div>
 
-                {/* Device Refresh */}
+                {/* Audio Output Device Selector */}
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingTop: "8px", borderTop: "1px solid var(--border)", gap: "12px" }}>
+                    <div>
+                        <span style={{ fontSize: "0.88rem", fontWeight: "600", color: "var(--text-dark)", display: "block" }}>
+                            Audio Output Device
+                        </span>
+                        <span style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
+                            Choose a specific output device or follow the system default.
+                        </span>
+                    </div>
+                    <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                        <select
+                            value={selectedDeviceId}
+                            onChange={async (e) => {
+                                const val = e.target.value;
+                                setSelectedDeviceId(val);
+                                try {
+                                    await ipc.selectAudioDevice(val === "default" ? null : val);
+                                    await loadAudioDevices();
+                                    notify("Audio output device updated.");
+                                } catch (err) {
+                                    notify(`Device switch failed: ${formatIpcError(err)}`);
+                                }
+                            }}
+                            style={{
+                                maxWidth: "240px",
+                                padding: "8px 12px",
+                                borderRadius: "12px",
+                                backgroundColor: "var(--surface-solid)",
+                                color: "var(--text-dark)",
+                                border: "1px solid var(--border)",
+                                fontSize: "0.82rem",
+                                outline: "none",
+                                cursor: "pointer"
+                            }}
+                        >
+                            <option value="default">System Default</option>
+                            {audioDevices.map((dev) => (
+                                <option key={dev.id} value={dev.id}>
+                                    {dev.name}{dev.is_default ? " (Default)" : ""}
+                                </option>
+                            ))}
+                        </select>
+                        <button
+                            onClick={() => void handleRefreshAudio().then(loadAudioDevices)}
+                            style={{
+                                padding: "8px 14px",
+                                borderRadius: "12px",
+                                backgroundColor: "var(--surface-solid)",
+                                color: "var(--text-dark)",
+                                border: "1px solid var(--border)",
+                                fontSize: "0.82rem",
+                                fontWeight: "600",
+                                cursor: "pointer"
+                            }}
+                        >
+                            Refresh
+                        </button>
+                    </div>
+                </div>
+
+                {/* Desktop Integration: Close to Tray & Notifications */}
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingTop: "8px", borderTop: "1px solid var(--border)" }}>
                     <div>
                         <span style={{ fontSize: "0.88rem", fontWeight: "600", color: "var(--text-dark)", display: "block" }}>
-                            Audio Device Hotplug
+                            Close to System Tray
                         </span>
                         <span style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
-                            Plugged in new headphones or Bluetooth speakers? Refresh the driver connection.
+                            Keep Aura playing in the background when closing the main window.
                         </span>
                     </div>
                     <button
-                        onClick={handleRefreshAudio}
+                        onClick={async () => {
+                            const next = !closeToTray;
+                            setCloseToTray(next);
+                            await ipc.setSetting("close_to_tray", next ? "true" : "false").catch(() => {});
+                            notify(next ? "Close to tray enabled." : "Close to tray disabled.");
+                        }}
                         style={{
                             padding: "8px 16px",
-                            borderRadius: "12px",
-                            backgroundColor: "var(--surface-solid)",
-                            color: "var(--text-dark)",
-                            border: "1px solid var(--border)",
+                            borderRadius: "10px",
+                            border: "none",
+                            backgroundColor: closeToTray ? "var(--primary)" : "var(--surface-solid)",
+                            color: closeToTray ? "#0c0f14" : "var(--text-muted)",
+                            fontWeight: "700",
                             fontSize: "0.82rem",
-                            fontWeight: "600",
                             cursor: "pointer"
                         }}
                     >
-                        Refresh Device
+                        {closeToTray ? "Enabled" : "Disabled"}
                     </button>
+                </div>
+
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingTop: "8px", borderTop: "1px solid var(--border)" }}>
+                    <div>
+                        <span style={{ fontSize: "0.88rem", fontWeight: "600", color: "var(--text-dark)", display: "block" }}>
+                            Track Change Notifications
+                        </span>
+                        <span style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
+                            Show a native desktop notification when a new track starts playing.
+                        </span>
+                    </div>
+                    <div style={{ display: "flex", gap: "8px" }}>
+                        {notifyTrackChange && (
+                            <button
+                                onClick={async () => {
+                                    const next = !notifyTrackDetails;
+                                    setNotifyTrackDetails(next);
+                                    await ipc.setSetting("notify_track_details", next ? "true" : "false").catch(() => {});
+                                }}
+                                style={{
+                                    padding: "8px 12px",
+                                    borderRadius: "10px",
+                                    border: "1px solid var(--border)",
+                                    backgroundColor: "var(--surface-solid)",
+                                    color: "var(--text-dark)",
+                                    fontWeight: "600",
+                                    fontSize: "0.78rem",
+                                    cursor: "pointer"
+                                }}
+                            >
+                                {notifyTrackDetails ? "Details: On" : "Details: Hidden"}
+                            </button>
+                        )}
+                        <button
+                            onClick={async () => {
+                                const next = !notifyTrackChange;
+                                setNotifyTrackChange(next);
+                                await ipc.setSetting("notify_track_change", next ? "true" : "false").catch(() => {});
+                                notify(next ? "Track change notifications enabled." : "Track change notifications disabled.");
+                            }}
+                            style={{
+                                padding: "8px 16px",
+                                borderRadius: "10px",
+                                border: "none",
+                                backgroundColor: notifyTrackChange ? "var(--primary)" : "var(--surface-solid)",
+                                color: notifyTrackChange ? "#0c0f14" : "var(--text-muted)",
+                                fontWeight: "700",
+                                fontSize: "0.82rem",
+                                cursor: "pointer"
+                            }}
+                        >
+                            {notifyTrackChange ? "Enabled" : "Disabled"}
+                        </button>
+                    </div>
                 </div>
             </div>
 
             {/* 3. LIBRARY MANAGEMENT & STATS */}
             <div className="glass-card" style={{ padding: "22px", borderRadius: "18px", display: "flex", flexDirection: "column", gap: "16px" }}>
-                <div>
-                    <h3 style={{ margin: "0 0 4px 0", fontSize: "1.05rem", color: "var(--text-dark)" }}>
-                        Local Music Library
-                    </h3>
-                    <p style={{ margin: 0, color: "var(--text-muted)", fontSize: "0.82rem" }}>
-                        Manage the folder location of your offline music files.
-                    </p>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <div>
+                        <h3 style={{ margin: "0 0 4px 0", fontSize: "1.05rem", color: "var(--text-dark)" }}>
+                            Local Music Library
+                        </h3>
+                        <p style={{ margin: 0, color: "var(--text-muted)", fontSize: "0.82rem" }}>
+                            Manage authorized music folders. Removing a folder removes it from Aura without deleting files on disk.
+                        </p>
+                    </div>
+                    <div style={{ display: "flex", gap: "8px" }}>
+                        <button
+                            onClick={handleBrowse}
+                            style={{
+                                padding: "9px 16px",
+                                backgroundColor: "var(--surface-solid)",
+                                color: "var(--text-dark)",
+                                border: "1px solid var(--border)",
+                                borderRadius: "12px",
+                                fontSize: "0.84rem",
+                                fontWeight: "600",
+                                cursor: "pointer"
+                            }}
+                        >
+                            + Add Folder
+                        </button>
+                        {isScanning ? (
+                            <button
+                                onClick={() => void onCancelScan()}
+                                style={{
+                                    padding: "9px 18px",
+                                    backgroundColor: "#ef4444",
+                                    color: "#ffffff",
+                                    border: "none",
+                                    borderRadius: "12px",
+                                    fontSize: "0.84rem",
+                                    fontWeight: "700",
+                                    cursor: "pointer"
+                                }}
+                            >
+                                Cancel Scan
+                            </button>
+                        ) : (
+                            <button
+                                onClick={handleScan}
+                                style={{
+                                    padding: "9px 20px",
+                                    backgroundColor: "var(--primary)",
+                                    color: "#0c0f14",
+                                    border: "none",
+                                    borderRadius: "12px",
+                                    fontSize: "0.84rem",
+                                    fontWeight: "700",
+                                    cursor: "pointer"
+                                }}
+                            >
+                                Sync Library
+                            </button>
+                        )}
+                    </div>
                 </div>
 
-                <div style={{ display: "flex", gap: "10px" }}>
-                    <input
-                        type="text"
-                        value={scanPath}
-                        onChange={(e) => setScanPath(e.target.value)}
-                        placeholder="C:\Users\...\Music"
-                        style={{
-                            flex: 1,
-                            padding: "10px 14px",
-                            backgroundColor: "var(--surface)",
-                            color: "var(--text-dark)",
-                            border: "1px solid var(--border)",
-                            borderRadius: "12px",
-                            fontSize: "0.85rem",
-                            outline: "none"
-                        }}
-                    />
+                {/* Authorized Folders List */}
+                <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                    {musicFolders.length === 0 ? (
+                        <div style={{ padding: "10px 14px", borderRadius: "12px", backgroundColor: "var(--surface)", fontSize: "0.82rem", color: "var(--text-muted)" }}>
+                            No authorized folders yet. Click <strong>+ Add Folder</strong> to authorize a music directory.
+                        </div>
+                    ) : (
+                        musicFolders.map((folder) => (
+                            <div
+                                key={folder.id}
+                                style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    justifyContent: "space-between",
+                                    padding: "10px 14px",
+                                    borderRadius: "12px",
+                                    backgroundColor: "var(--surface)"
+                                }}
+                            >
+                                <div style={{ minWidth: 0 }}>
+                                    <div style={{ fontSize: "0.84rem", fontWeight: "600", color: "var(--text-dark)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                        {folder.path}
+                                    </div>
+                                    <div style={{ fontSize: "0.74rem", color: "var(--text-muted)" }}>
+                                        {folder.track_count} available tracks
+                                    </div>
+                                </div>
+                                <button
+                                    onClick={() => {
+                                        if (window.confirm(`Remove "${folder.path}" from Aura's library? Audio files on disk will NOT be deleted.`)) {
+                                            void onRemoveFolder(folder.id);
+                                        }
+                                    }}
+                                    style={{
+                                        padding: "6px 12px",
+                                        borderRadius: "8px",
+                                        border: "1px solid var(--border)",
+                                        backgroundColor: "var(--surface-solid)",
+                                        color: "#f87171",
+                                        fontSize: "0.78rem",
+                                        fontWeight: "600",
+                                        cursor: "pointer"
+                                    }}
+                                >
+                                    Remove
+                                </button>
+                            </div>
+                        ))
+                    )}
+                </div>
+
+                {isScanning && scanProgress && (
+                    <div style={{ fontSize: "0.78rem", color: "var(--primary)", fontWeight: "600" }}>
+                        Scanned {scanProgress.scanned} files ({scanProgress.added} added, {scanProgress.updated} updated, {scanProgress.unchanged} unchanged)...
+                    </div>
+                )}
+
+                {/* Auto-watch + Backup/Restore */}
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px", borderRadius: "12px", backgroundColor: "var(--surface)" }}>
+                    <div>
+                        <div style={{ fontSize: "0.88rem", fontWeight: "600", color: "var(--text-dark)" }}>
+                            Automatic Folder Monitoring
+                        </div>
+                        <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginTop: "2px" }}>
+                            Watch authorized music folders for added, modified, or removed audio files.
+                        </div>
+                    </div>
                     <button
-                        onClick={handleBrowse}
-                        style={{
-                            padding: "10px 18px",
-                            backgroundColor: "var(--surface-solid)",
-                            color: "var(--text-dark)",
-                            border: "1px solid var(--border)",
-                            borderRadius: "12px",
-                            fontSize: "0.85rem",
-                            fontWeight: "600",
-                            cursor: "pointer"
+                        onClick={async () => {
+                            const next = !autoWatch;
+                            try {
+                                await ipc.setAutoWatch(next);
+                                setAutoWatch(next);
+                                notify(next ? "Automatic library watching enabled." : "Automatic library watching disabled.");
+                            } catch (err) {
+                                notify(`Could not update watcher: ${formatIpcError(err)}`);
+                            }
                         }}
-                    >
-                        Browse Folder
-                    </button>
-                    <button
-                        onClick={handleScan}
-                        disabled={isScanning}
                         style={{
-                            padding: "10px 22px",
-                            backgroundColor: "var(--primary)",
-                            color: "#0c0f14",
+                            padding: "8px 18px",
+                            borderRadius: "10px",
                             border: "none",
-                            borderRadius: "12px",
-                            fontSize: "0.85rem",
+                            backgroundColor: autoWatch ? "var(--primary)" : "var(--surface-solid)",
+                            color: autoWatch ? "#0c0f14" : "var(--text-muted)",
                             fontWeight: "700",
+                            fontSize: "0.82rem",
                             cursor: "pointer"
                         }}
                     >
-                        {isScanning ? "Scanning..." : "Sync Library"}
+                        {autoWatch ? "Enabled" : "Disabled"}
                     </button>
+                </div>
+
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px", borderRadius: "12px", backgroundColor: "var(--surface)" }}>
+                    <div>
+                        <div style={{ fontSize: "0.88rem", fontWeight: "600", color: "var(--text-dark)" }}>
+                            Database Backup & Recovery
+                        </div>
+                        <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginTop: "2px" }}>
+                            Back up or restore playlists, favorites, listening history, and settings (audio files excluded).
+                        </div>
+                    </div>
+                    <div style={{ display: "flex", gap: "8px" }}>
+                        <button
+                            onClick={async () => {
+                                try {
+                                    const removed = await ipc.clearArtworkCache();
+                                    clearArtworkCache();
+                                    notify(`Cleared ${removed} cached artwork thumbnails.`);
+                                } catch (err) {
+                                    notify(`Could not clear artwork cache: ${formatIpcError(err)}`);
+                                }
+                            }}
+                            style={{
+                                padding: "8px 14px",
+                                borderRadius: "10px",
+                                border: "1px solid var(--border)",
+                                backgroundColor: "var(--surface-solid)",
+                                color: "var(--text-dark)",
+                                fontWeight: "600",
+                                fontSize: "0.8rem",
+                                cursor: "pointer"
+                            }}
+                        >
+                            Clear Art Cache
+                        </button>
+                        <button
+                            onClick={() => void handleBackupDb()}
+                            style={{
+                                padding: "8px 14px",
+                                borderRadius: "10px",
+                                border: "1px solid var(--border)",
+                                backgroundColor: "var(--surface-solid)",
+                                color: "var(--text-dark)",
+                                fontWeight: "600",
+                                fontSize: "0.8rem",
+                                cursor: "pointer"
+                            }}
+                        >
+                            Backup DB
+                        </button>
+                        <button
+                            onClick={() => void handleRestoreDb()}
+                            style={{
+                                padding: "8px 14px",
+                                borderRadius: "10px",
+                                border: "1px solid var(--border)",
+                                backgroundColor: "var(--surface-solid)",
+                                color: "var(--text-dark)",
+                                fontWeight: "600",
+                                fontSize: "0.8rem",
+                                cursor: "pointer"
+                            }}
+                        >
+                            Restore DB
+                        </button>
+                    </div>
                 </div>
 
                 {/* Library Stats Grid */}
@@ -368,46 +775,80 @@ export default function Settings({
                 </div>
             </div>
 
-            {/* 4. LYRICS & METADATA CARD */}
+            {/* 4. PRIVACY & NETWORK CARD */}
             <div className="glass-card" style={{ padding: "22px", borderRadius: "18px", display: "flex", flexDirection: "column", gap: "16px" }}>
                 <div>
                     <h3 style={{ margin: "0 0 4px 0", fontSize: "1.05rem", color: "var(--text-dark)" }}>
-                        Lyrics & Providers
+                        Privacy & Network
                     </h3>
                     <p style={{ margin: 0, color: "var(--text-muted)", fontSize: "0.82rem" }}>
-                        Aura is offline-first. It prioritizes embedded audio tags and local sidecar .lrc files.
+                        Aura prioritizes offline playback and stores all library and listening data locally. No telemetry or analytics are collected.
                     </p>
                 </div>
 
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px", borderRadius: "12px", backgroundColor: "var(--surface)" }}>
                     <div>
                         <div style={{ fontSize: "0.88rem", fontWeight: "600", color: "var(--text-dark)" }}>
-                            Online LRCLIB Fallback
+                            Offline-Only Mode
                         </div>
                         <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginTop: "2px" }}>
-                            Automatically query LRCLIB for synchronized and plain lyrics when local lyrics are absent.
+                            Disable outbound lyrics lookup requests. Local playback, artwork, embedded tags, and sidecar .lrc files continue working offline.
                         </div>
                     </div>
                     <button
                         onClick={() => {
-                            const next = !lrclibEnabled;
-                            setLrclibEnabled(next);
-                            setLrclibFallbackEnabled(next);
-                            notify(next ? "LRCLIB fallback enabled" : "LRCLIB fallback disabled (Strict offline)");
+                            const next = !offlineMode;
+                            setOfflineMode(next);
+                            setOfflineModeEnabled(next);
+                            notify(next ? "Offline-only mode enabled. Online lyrics lookup blocked." : "Offline-only mode disabled.");
                         }}
                         style={{
                             padding: "8px 18px",
                             borderRadius: "10px",
                             border: "none",
-                            backgroundColor: lrclibEnabled ? "var(--primary)" : "var(--surface-solid)",
-                            color: lrclibEnabled ? "#0c0f14" : "var(--text-muted)",
+                            backgroundColor: offlineMode ? "var(--primary)" : "var(--surface-solid)",
+                            color: offlineMode ? "#0c0f14" : "var(--text-muted)",
                             fontWeight: "700",
                             fontSize: "0.82rem",
                             cursor: "pointer",
                             transition: "all 0.2s ease"
                         }}
                     >
-                        {lrclibEnabled ? "Enabled" : "Disabled"}
+                        {offlineMode ? "Enabled" : "Disabled"}
+                    </button>
+                </div>
+
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px", borderRadius: "12px", backgroundColor: "var(--surface)", opacity: offlineMode ? 0.65 : 1 }}>
+                    <div style={{ paddingRight: "14px" }}>
+                        <div style={{ fontSize: "0.88rem", fontWeight: "600", color: "var(--text-dark)" }}>
+                            Online Lyrics Lookup (LRCLIB)
+                        </div>
+                        <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginTop: "2px" }}>
+                            Opt-in: when local lyrics are missing, query <code style={{ fontSize: "0.75rem" }}>lrclib.net</code> using only track title, artist, album, and duration. Local file paths and audio files are never transmitted.
+                        </div>
+                    </div>
+                    <button
+                        disabled={offlineMode}
+                        onClick={() => {
+                            const next = !lrclibEnabled;
+                            setLrclibEnabled(next);
+                            setLrclibFallbackEnabled(next);
+                            notify(next ? "Online LRCLIB lyrics lookup enabled." : "Online LRCLIB lyrics lookup disabled.");
+                        }}
+                        style={{
+                            padding: "8px 18px",
+                            borderRadius: "10px",
+                            border: "none",
+                            backgroundColor: !offlineMode && lrclibEnabled ? "var(--primary)" : "var(--surface-solid)",
+                            color: !offlineMode && lrclibEnabled ? "#0c0f14" : "var(--text-muted)",
+                            fontWeight: "700",
+                            fontSize: "0.82rem",
+                            cursor: offlineMode ? "not-allowed" : "pointer",
+                            transition: "all 0.2s ease",
+                            flexShrink: 0
+                        }}
+                    >
+                        {offlineMode ? "Blocked" : lrclibEnabled ? "Enabled" : "Disabled"}
                     </button>
                 </div>
 
@@ -421,10 +862,9 @@ export default function Settings({
                         </div>
                     </div>
                     <button
-                        onClick={() => {
-                            clearLyricsCache();
-                            setCachedCount(0);
-                            notify("Lyrics cache cleared successfully.");
+                        onClick={async () => {
+                            try { const cleared = await clearLyricsCache(); setCachedCount(0); notify(`Cleared ${cleared} cached lyrics entries.`); }
+                            catch (err) { notify(`Could not clear lyrics cache: ${formatIpcError(err)}`); }
                         }}
                         disabled={cachedCount === 0}
                         style={{
@@ -441,6 +881,155 @@ export default function Settings({
                     >
                         Clear Cache
                     </button>
+                </div>
+
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px", borderRadius: "12px", backgroundColor: "var(--surface)" }}>
+                    <div>
+                        <div style={{ fontSize: "0.88rem", fontWeight: "600", color: "var(--text-dark)" }}>
+                            Listening History
+                        </div>
+                        <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginTop: "2px" }}>
+                            Tracks with play counts or timestamps: <strong style={{ color: "var(--text-dark)" }}>{historyCount}</strong>
+                        </div>
+                    </div>
+                    <button
+                        onClick={() => {
+                            if (window.confirm("Clear all listening history (play counts and last-played timestamps)?")) {
+                                onClearHistory();
+                                notify("Listening history cleared.");
+                            }
+                        }}
+                        disabled={historyCount === 0}
+                        style={{
+                            padding: "8px 16px",
+                            borderRadius: "10px",
+                            border: "1px solid var(--border)",
+                            backgroundColor: "var(--surface-solid)",
+                            color: historyCount === 0 ? "var(--text-muted)" : "#f87171",
+                            fontWeight: "600",
+                            fontSize: "0.82rem",
+                            cursor: historyCount === 0 ? "default" : "pointer",
+                            opacity: historyCount === 0 ? 0.5 : 1
+                        }}
+                    >
+                        Clear History
+                    </button>
+                </div>
+            </div>
+
+            {/* 4B. EQUALIZER & ADVANCED AUDIO DSP */}
+            <EqualizerPanel
+                dspConfig={dspConfig}
+                onUpdateConfig={handleUpdateDspConfig}
+                notify={notify}
+            />
+
+            <div className="glass-card" style={{ padding: "22px", borderRadius: "18px", display: "flex", flexDirection: "column", gap: "16px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <div>
+                        <h3 style={{ margin: "0 0 4px 0", fontSize: "1.05rem", color: "var(--text-dark)" }}>
+                            Loudness, Transitions & Visualization
+                        </h3>
+                        <p style={{ margin: 0, color: "var(--text-muted)", fontSize: "0.82rem" }}>
+                            Configure ReplayGain normalization, gapless playback, true crossfading, and spectrum sensitivity.
+                        </p>
+                    </div>
+                    <button
+                        onClick={handleResetDspDefaults}
+                        style={{
+                            padding: "7px 12px",
+                            borderRadius: "10px",
+                            border: "1px solid var(--border)",
+                            backgroundColor: "var(--surface)",
+                            color: "var(--text-dark)",
+                            fontSize: "0.78rem",
+                            fontWeight: "600",
+                            cursor: "pointer"
+                        }}
+                    >
+                        Reset DSP Defaults
+                    </button>
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "14px" }}>
+                    <label style={{ display: "flex", flexDirection: "column", gap: "6px", fontSize: "0.82rem", color: "var(--text-dark)" }}>
+                        <span style={{ fontWeight: 600 }}>ReplayGain Normalization</span>
+                        <select
+                            value={dspConfig.replay_gain_mode}
+                            onChange={(e) =>
+                                handleUpdateDspConfig({
+                                    ...dspConfig,
+                                    replay_gain_mode: e.target.value as ReplayGainMode
+                                })
+                            }
+                            style={{
+                                padding: "8px 10px",
+                                borderRadius: "10px",
+                                border: "1px solid var(--border)",
+                                backgroundColor: "var(--surface)",
+                                color: "var(--text-dark)"
+                            }}
+                        >
+                            <option value="disabled">Disabled</option>
+                            <option value="track">Track Gain (Uniform Loudness)</option>
+                            <option value="album">Album Gain (Preserve Dynamics)</option>
+                        </select>
+                    </label>
+
+                    <label style={{ display: "flex", flexDirection: "column", gap: "6px", fontSize: "0.82rem", color: "var(--text-dark)" }}>
+                        <span style={{ fontWeight: 600 }}>
+                            True Crossfade ({dspConfig.crossfade_secs === 0 ? "Off" : `${dspConfig.crossfade_secs.toFixed(1)} s`})
+                        </span>
+                        <input
+                            type="range"
+                            min={0}
+                            max={12}
+                            step={0.5}
+                            value={dspConfig.crossfade_secs}
+                            onChange={(e) =>
+                                handleUpdateDspConfig({
+                                    ...dspConfig,
+                                    crossfade_secs: Number(e.target.value)
+                                })
+                            }
+                            style={{ accentColor: "var(--primary)" }}
+                        />
+                    </label>
+
+                    <label style={{ display: "flex", alignItems: "center", gap: "10px", fontSize: "0.84rem", color: "var(--text-dark)", cursor: "pointer" }}>
+                        <input
+                            type="checkbox"
+                            checked={dspConfig.gapless_enabled}
+                            onChange={(e) =>
+                                handleUpdateDspConfig({
+                                    ...dspConfig,
+                                    gapless_enabled: e.target.checked
+                                })
+                            }
+                            style={{ accentColor: "var(--primary)", width: "16px", height: "16px" }}
+                        />
+                        <span>Gapless Playback (when crossfade is 0s)</span>
+                    </label>
+
+                    <label style={{ display: "flex", flexDirection: "column", gap: "6px", fontSize: "0.82rem", color: "var(--text-dark)" }}>
+                        <span style={{ fontWeight: 600 }}>
+                            Visualizer Sensitivity ({dspConfig.visualizer_sensitivity.toFixed(2)}x)
+                        </span>
+                        <input
+                            type="range"
+                            min={0.5}
+                            max={2.5}
+                            step={0.1}
+                            value={dspConfig.visualizer_sensitivity}
+                            onChange={(e) =>
+                                handleUpdateDspConfig({
+                                    ...dspConfig,
+                                    visualizer_sensitivity: Number(e.target.value)
+                                })
+                            }
+                            style={{ accentColor: "var(--primary)" }}
+                        />
+                    </label>
                 </div>
             </div>
 

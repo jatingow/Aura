@@ -124,9 +124,13 @@ export default function GenresView({
 }: GenresViewProps) {
     const [selectedGenre, setSelectedGenre] = useState<string | null>(null);
 
-    // Filter tracks for selected genre
+    // Filter tracks for selected genre using actual track.genre metadata
     const genreTracks = selectedGenre
-        ? tracks.filter(t => `${t.title} ${t.artist} ${t.album}`.toLowerCase().includes(selectedGenre.toLowerCase()))
+        ? tracks.filter((t) =>
+              (t.genre || "")
+                  .split(/[;,]/)
+                  .some((g) => g.trim().toLowerCase() === selectedGenre.toLowerCase())
+          )
         : [];
 
     return (
@@ -176,7 +180,11 @@ export default function GenresView({
                     gap: "18px"
                 }}>
                     {DEFAULT_GENRES.map(genre => {
-                        const count = tracks.filter(t => `${t.title} ${t.artist} ${t.album}`.toLowerCase().includes(genre.name.toLowerCase())).length;
+                        const count = tracks.filter((t) =>
+                            (t.genre || "")
+                                .split(/[;,]/)
+                                .some((g) => g.trim().toLowerCase() === genre.name.toLowerCase())
+                        ).length;
 
                         return (
                             <div

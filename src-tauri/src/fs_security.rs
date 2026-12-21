@@ -145,9 +145,28 @@ impl AuthorizedLibraryState {
             .map_err(|_| "Library authorization state lock error.".to_string())?;
         if !reg.authorized_dirs.contains(&canonical) {
             reg.authorized_dirs.push(canonical.clone());
-            self.persist_locked(&reg)?;
+            if let Err(err) = self.persist_locked(&reg) {
+                reg.authorized_dirs.pop();
+                return Err(err);
+            }
         }
         Ok(canonical)
+    }
+
+    pub fn revoke_directory(&self, raw_path: &str) -> Result<(), String> {
+        let path = Path::new(raw_path);
+        let mut reg = self
+            .registry
+            .lock()
+            .map_err(|_| "Library authorization state lock error.".to_string())?;
+        reg.authorized_dirs.retain(|root| root != path);
+        let persisted = self.persist_locked(&reg);
+        let roots = reg.authorized_dirs.clone();
+        reg.tracks_by_id
+            .retain(|_, path| is_path_within_authorized_dirs(path, &roots));
+        reg.id_by_path
+            .retain(|path, _| is_path_within_authorized_dirs(path, &roots));
+        persisted
     }
 
     pub fn authorized_directories(&self) -> Result<Vec<String>, String> {

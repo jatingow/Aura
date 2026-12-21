@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-clear-listening-history"
+description = "Enables the clear_listening_history command without any pre-configured scope."
+commands.allow = ["clear_listening_history"]
+
+[[permission]]
+identifier = "deny-clear-listening-history"
+description = "Denies the clear_listening_history command without any pre-configured scope."
+commands.deny = ["clear_listening_history"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-analytics-summary"
+description = "Enables the get_analytics_summary command without any pre-configured scope."
+commands.allow = ["get_analytics_summary"]
+
+[[permission]]
+identifier = "deny-get-analytics-summary"
+description = "Denies the get_analytics_summary command without any pre-configured scope."
+commands.deny = ["get_analytics_summary"]

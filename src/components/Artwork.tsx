@@ -1,7 +1,10 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import { getAlbumArtCached, getAlbumArtSynchronous } from "../utils";
 
 interface ArtworkProps {
     src?: string | null;
+    trackPath?: string;
+    trackId?: string;
     alt?: string;
     width?: number | string;
     height?: number | string;
@@ -15,6 +18,8 @@ interface ArtworkProps {
 
 export default function Artwork({
     src,
+    trackPath,
+    trackId,
     alt = "",
     width = "100%",
     height = "100%",
@@ -26,20 +31,74 @@ export default function Artwork({
     sublabel
 }: ArtworkProps) {
     const [hasError, setHasError] = useState(false);
+    const [lazySrc, setLazySrc] = useState<string | null>(() => {
+        if (src !== undefined) return src;
+        if (trackPath || trackId) {
+            return getAlbumArtSynchronous(trackPath || "", trackId, "thumb") ?? null;
+        }
+        return null;
+    });
+    const containerRef = useRef<HTMLDivElement>(null);
     const label = showLabel || sublabel;
 
-    // Reset error state when src changes
     useEffect(() => {
         setHasError(false);
-    }, [src]);
+        if (src !== undefined) {
+            setLazySrc(src);
+            return;
+        }
+        if (!trackPath && !trackId) {
+            setLazySrc(null);
+            return;
+        }
+        const syncHit = getAlbumArtSynchronous(trackPath || "", trackId, "thumb");
+        if (syncHit !== undefined) {
+            setLazySrc(syncHit);
+            return;
+        }
 
-    const hasValidArt = src && !hasError && src.trim().length > 0;
+        const el = containerRef.current;
+        if (!el || typeof IntersectionObserver === "undefined") {
+            let active = true;
+            void getAlbumArtCached(trackPath || "", trackId, "thumb").then((art) => {
+                if (active) setLazySrc(art);
+            });
+            return () => {
+                active = false;
+            };
+        }
 
-    // Estimate icon size if not specified based on container dimension
-    const computedIconSize = iconSize || (typeof width === "number" ? Math.max(16, Math.min(48, Math.round(width * 0.4))) : 24);
+        let cancelled = false;
+        const observer = new IntersectionObserver(
+            (entries) => {
+                if (entries.some((e) => e.isIntersecting)) {
+                    observer.disconnect();
+                    void getAlbumArtCached(trackPath || "", trackId, "thumb").then((art) => {
+                        if (!cancelled) setLazySrc(art);
+                    });
+                }
+            },
+            { rootMargin: "120px" }
+        );
+        observer.observe(el);
+        return () => {
+            cancelled = true;
+            observer.disconnect();
+        };
+    }, [src, trackPath, trackId]);
+
+    const effectiveSrc = src !== undefined ? src : lazySrc;
+    const hasValidArt = effectiveSrc && !hasError && effectiveSrc.trim().length > 0;
+
+    const computedIconSize =
+        iconSize ||
+        (typeof width === "number"
+            ? Math.max(16, Math.min(48, Math.round(width * 0.4)))
+            : 24);
 
     return (
         <div
+            ref={containerRef}
             className={className}
             style={{
                 width,
@@ -58,8 +117,9 @@ export default function Artwork({
         >
             {hasValidArt ? (
                 <img
-                    src={src}
+                    src={effectiveSrc}
                     alt={alt}
+                    loading="lazy"
                     onError={() => setHasError(true)}
                     style={{
                         width: "100%",

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-lyrics-offset-db"
+description = "Enables the set_lyrics_offset_db command without any pre-configured scope."
+commands.allow = ["set_lyrics_offset_db"]
+
+[[permission]]
+identifier = "deny-set-lyrics-offset-db"
+description = "Denies the set_lyrics_offset_db command without any pre-configured scope."
+commands.deny = ["set_lyrics_offset_db"]

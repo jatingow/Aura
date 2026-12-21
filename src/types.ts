@@ -1,11 +1,237 @@
 export interface Track {
+    id?: string;
     title: string;
     artist: string;
     album: string;
+    album_artist?: string | null;
+    genre?: string | null;
+    year?: number | null;
+    track_number?: number | null;
+    disc_number?: number | null;
     path: string;
     duration: number;
+    duration_ms?: number;
+    bitrate?: number | null;
+    sample_rate?: number | null;
+    channels?: number | null;
+    format?: string | null;
+    file_size?: number;
+    modified_at?: number;
+    is_available?: boolean;
+    is_favorite?: boolean;
     playCount?: number;
+    play_count?: number;
+    legacy_play_count?: number;
     lastPlayed?: number;
+    last_played?: number | null;
+}
+
+export interface TrackMetadataEdit {
+    title?: string;
+    artist?: string;
+    album?: string;
+    album_artist?: string;
+    genre?: string;
+    track_number?: number;
+    disc_number?: number;
+    cover_base64?: string;
+}
+
+export interface MusicFolderRecord {
+    id: number;
+    path: string;
+    enabled: boolean;
+    added_at: number;
+    last_scanned_at: number | null;
+    track_count: number;
+}
+
+export interface LibraryQuery {
+    search?: string;
+    sort_by?: string;
+    sort_dir?: string;
+    artist?: string;
+    album?: string;
+    genre?: string;
+    favorites_only?: boolean;
+    available_only?: boolean;
+    limit?: number;
+    offset?: number;
+}
+
+export interface PaginatedTracks {
+    tracks: Track[];
+    total: number;
+    limit: number;
+    offset: number;
+}
+
+export interface GenreSummary {
+    name: string;
+    track_count: number;
+    total_duration_ms: number;
+}
+
+export interface PlaylistSummary {
+    id: number;
+    name: string;
+    track_count: number;
+    total_duration_ms: number;
+    created_at: number;
+    updated_at: number;
+}
+
+export interface PlaylistEntry {
+    entry_id: number;
+    playlist_id: number;
+    position: number;
+    track: Track;
+}
+
+export type PlaybackContext =
+    | { kind: "library" }
+    | { kind: "album"; title: string }
+    | { kind: "artist"; name: string }
+    | { kind: "genre"; name: string }
+    | { kind: "favorites" }
+    | { kind: "search"; query: string }
+    | { kind: "playlist"; playlist_id: number };
+
+export interface ScanProgressEvent {
+    folder_id: number;
+    scanned: number;
+    added: number;
+    updated: number;
+    unchanged: number;
+    missing: number;
+    finished: boolean;
+    cancelled: boolean;
+}
+
+export interface TimeBucketStat {
+    label: string;
+    listened_ms: number;
+    play_count: number;
+}
+
+export interface RankedStat {
+    name: string;
+    subtitle: string | null;
+    listened_ms: number;
+    play_count: number;
+    sample_track_id: string | null;
+    sample_track_path: string | null;
+}
+
+export interface AnalyticsSummary {
+    total_listened_ms: number;
+    total_counted_plays: number;
+    legacy_total_plays: number;
+    top_tracks: Track[];
+    top_artists: RankedStat[];
+    top_albums: RankedStat[];
+    recently_played: Track[];
+    daily_stats: TimeBucketStat[];
+    weekly_stats: TimeBucketStat[];
+    monthly_stats: TimeBucketStat[];
+}
+
+export interface AudioDeviceInfo {
+    id: string;
+    name: string;
+    is_default: boolean;
+    is_active: boolean;
+}
+
+export interface NativeMediaActionEvent {
+    action: string;
+    position_secs?: number | null;
+}
+
+export type ReplayGainMode = "disabled" | "track" | "album";
+export type VisualizerMode = "off" | "spectrum" | "waveform" | "circular" | "meters";
+
+export interface EqConfig {
+    enabled: boolean;
+    preamp_db: number;
+    gains_db: number[];
+    active_preset: string;
+}
+
+export interface EqPreset {
+    name: string;
+    gains_db: number[];
+    preamp_db: number;
+    is_builtin: boolean;
+}
+
+export interface DspConfig {
+    eq: EqConfig;
+    replay_gain_mode: ReplayGainMode;
+    gapless_enabled: boolean;
+    crossfade_secs: number;
+    visualizer_active: boolean;
+    visualizer_smoothing: number;
+    visualizer_sensitivity: number;
+}
+
+export interface VisualizationFrame {
+    spectrum: number[];
+    left_rms: number;
+    right_rms: number;
+    left_peak: number;
+    right_peak: number;
+    clipping: boolean;
+    sample_rate: number;
+    channels: number;
+}
+
+export interface AudioTechnicalInfo {
+    format?: string | null;
+    codec?: string | null;
+    bitrate_kbps?: number | null;
+    source_sample_rate?: number | null;
+    output_sample_rate?: number | null;
+    bit_depth?: number | null;
+    channels?: number | null;
+    file_size?: number | null;
+    duration_secs?: number | null;
+    active_device?: string | null;
+    eq_enabled: boolean;
+    replay_gain_mode: ReplayGainMode;
+    applied_replay_gain_db?: number | null;
+    gapless_enabled: boolean;
+    crossfade_secs: number;
+}
+
+export interface LegacyMigrationPayload {
+    tracks: Array<{
+        title?: string;
+        artist?: string;
+        album?: string;
+        path: string;
+        duration?: number;
+        playCount?: number;
+        lastPlayed?: number;
+    }>;
+    favorites: string[];
+    lyrics_cache: Array<{
+        trackPath: string;
+        source?: string;
+        isSynced?: boolean;
+        rawLrc?: string;
+        plainLyrics?: string;
+    }>;
+    lyric_offsets: Record<string, number>;
+    preferences: Record<string, string>;
+}
+
+export interface MigrationReport {
+    already_migrated: boolean;
+    tracks_imported: number;
+    favorites_imported: number;
+    lyrics_imported: number;
+    settings_imported: number;
 }
 
 export interface LyricLine {
