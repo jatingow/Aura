@@ -185,7 +185,7 @@ export default function EqualizerPanel({
                             borderRadius: "10px",
                             border: "1px solid var(--border-color)",
                             background: dspConfig.eq.enabled ? "var(--accent-primary)" : "var(--bg-subtle)",
-                            color: dspConfig.eq.enabled ? "#000" : "var(--text-dark)",
+                            color: dspConfig.eq.enabled ? "var(--primary-ink)" : "var(--text-dark)",
                             fontWeight: 700,
                             fontSize: "0.8rem",
                             cursor: "pointer"
@@ -221,7 +221,7 @@ export default function EqualizerPanel({
                             padding: "6px 10px",
                             borderRadius: "8px",
                             border: "1px solid var(--border-color)",
-                            background: "var(--bg-card)",
+                            backgroundColor: "var(--surface-solid)",
                             color: "var(--text-dark)",
                             fontSize: "0.82rem"
                         }}

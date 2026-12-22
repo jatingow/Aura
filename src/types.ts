@@ -252,6 +252,7 @@ export interface SongLyrics {
 }
 
 export type BaseTheme = "dark" | "amoled" | "light";
+export type AccentMode = "artwork" | "fixed";
 
 export interface AccentColor {
     id: string;
@@ -273,20 +274,20 @@ export const ACCENT_COLORS: AccentColor[] = [
 
 export const themePalettes = {
     dark: {
-        background: "#0c0f14",
-        surface: "rgba(18, 23, 31, 0.85)",
-        surfaceSolid: "#151b24",
-        surfaceHover: "rgba(255, 255, 255, 0.05)",
-        cardBg: "rgba(21, 27, 36, 0.8)",
-        sidebar: "#0f131a",
-        textDark: "#f1f5f9",
-        textMuted: "#8694a6",
-        border: "rgba(255, 255, 255, 0.07)",
-        sliderTrack: "#242c38",
-        scrollbar: "#242c39",
-        scrollbarHover: "#394559",
-        nowPlayingBg: "rgba(18, 23, 31, 0.95)",
-        heroGradient: "linear-gradient(135deg, rgba(25, 33, 44, 0.95) 0%, rgba(15, 20, 27, 0.95) 100%)",
+        background: "#15161a",
+        surface: "#1c1d22",
+        surfaceSolid: "#222329",
+        surfaceHover: "rgba(255, 255, 255, 0.075)",
+        cardBg: "#1c1d22",
+        sidebar: "#15161a",
+        textDark: "#f3f3f5",
+        textMuted: "#aeb0ba",
+        border: "rgba(255, 255, 255, 0.11)",
+        sliderTrack: "#35363e",
+        scrollbar: "#393a43",
+        scrollbarHover: "#575964",
+        nowPlayingBg: "#24252c",
+        heroGradient: "linear-gradient(135deg, #25262f, #191a20)",
     },
     amoled: {
         background: "#000000",
@@ -310,7 +311,7 @@ export const themePalettes = {
         surfaceSolid: "#ffffff",
         surfaceHover: "rgba(0, 0, 0, 0.04)",
         cardBg: "rgba(255, 255, 255, 0.95)",
-        sidebar: "#f8fafc",
+        sidebar: "#f4f6f9",
         textDark: "#0f172a",
         textMuted: "#64748b",
         border: "rgba(0, 0, 0, 0.08)",

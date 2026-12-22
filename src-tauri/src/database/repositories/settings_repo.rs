@@ -17,6 +17,7 @@ pub fn is_user_setting(key: &str) -> bool {
             | "notify_track_details"
             | "aura_base_theme"
             | "aura_accent_color"
+            | "aura_accent_mode"
             | "aura_fade_duration"
             | "aura_offline_mode"
             | "aura_lyrics_fallback"

@@ -64,6 +64,7 @@ export default function VolumeControl({
             </button>
             <input
                 type="range"
+                aria-label="Playback volume"
                 min="0"
                 max="100"
                 value={volume}

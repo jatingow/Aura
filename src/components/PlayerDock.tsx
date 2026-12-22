@@ -35,585 +35,131 @@ interface PlayerDockProps extends QueueActions {
     toggleLyrics?: () => void;
     isFullScreen?: boolean;
     toggleFullScreen?: () => void;
+    onOpenPlaybackSettings?: () => void;
 }
 
+type DockPopover = "queue" | "sleep" | "volume" | "more" | null;
+
 export default function PlayerDock({
-    currentTrack,
-    albumArt,
-    isPlaying,
-    progress,
-    togglePause,
-    playNext,
-    playPrev,
-    handleSeek,
-    volume,
-    handleVolumeChange,
-    toggleMute,
-    shuffle,
-    setShuffle,
-    repeat,
-    setRepeat,
-    isFavorite,
-    toggleFavorite,
-    handleShowInExplorer,
-    sleepTimerRemaining,
-    sleepTimerTracksRemaining,
-    setSleepTimer,
-    setSleepTimerTracks,
-    showLyrics = false,
-    toggleLyrics,
-    isFullScreen = false,
-    toggleFullScreen,
+    currentTrack, albumArt, isPlaying, progress, togglePause, playNext, playPrev, handleSeek,
+    volume, handleVolumeChange, toggleMute, shuffle, setShuffle, repeat, setRepeat,
+    isFavorite, toggleFavorite, handleShowInExplorer, sleepTimerRemaining, sleepTimerTracksRemaining,
+    setSleepTimer, setSleepTimerTracks, showLyrics = false, toggleLyrics,
+    isFullScreen = false, toggleFullScreen, onOpenPlaybackSettings,
     queue, removeFromQueue, moveInQueue, clearQueue, playQueuedTrack
 }: PlayerDockProps) {
-    const [scrubDisplay, setScrubDisplay] = useState<{ isScrubbing: boolean; value: number; holdUntil: number }>({
-        isScrubbing: false,
-        value: 0,
-        holdUntil: 0
-    });
-    const [showSleepMenu, setShowSleepMenu] = useState(false);
-    const [showQueue, setShowQueue] = useState(false);
-    const queueAnchor = useRef<HTMLDivElement>(null);
-    useEffect(() => {
-        if (!showQueue) return;
-        const closeOutside = (event: MouseEvent) => {
-            if (!queueAnchor.current?.contains(event.target as Node)) setShowQueue(false);
-        };
-        const closeOnEscape = (event: KeyboardEvent) => {
-            if (event.key === "Escape") setShowQueue(false);
-        };
-        document.addEventListener("mousedown", closeOutside);
-        document.addEventListener("keydown", closeOnEscape);
-        return () => {
-            document.removeEventListener("mousedown", closeOutside);
-            document.removeEventListener("keydown", closeOnEscape);
-        };
-    }, [showQueue]);
-    useEffect(() => {
-        if (isFullScreen) setShowQueue(false);
-    }, [isFullScreen]);
-    const [sleepTimerTab, setSleepTimerTab] = useState<"time" | "tracks">("time");
-    const [customMinutes, setCustomMinutes] = useState("");
-    const [customTracks, setCustomTracks] = useState("");
-
+    const [popover, setPopover] = useState<DockPopover>(null);
+    const [timerTab, setTimerTab] = useState<"time" | "tracks">("time");
+    const [customTimer, setCustomTimer] = useState("");
+    const [scrubDisplay, setScrubDisplay] = useState({ isScrubbing: false, value: 0, holdUntil: 0 });
+    const dockRef = useRef<HTMLElement>(null);
     const duration = currentTrack?.duration || 0;
-    const currentProgress = (scrubDisplay.isScrubbing || Date.now() < scrubDisplay.holdUntil)
-        ? scrubDisplay.value
-        : progress;
+    const currentProgress = (scrubDisplay.isScrubbing || Date.now() < scrubDisplay.holdUntil) ? scrubDisplay.value : progress;
+    const timerActive = sleepTimerRemaining !== null || sleepTimerTracksRemaining !== null;
+    const timerLabel = sleepTimerTracksRemaining !== null
+        ? `${sleepTimerTracksRemaining} ${sleepTimerTracksRemaining === 1 ? "track" : "tracks"}`
+        : sleepTimerRemaining !== null ? formatTime(sleepTimerRemaining) : null;
 
-    const formatTimer = (secs: number) => {
-        const m = Math.floor(secs / 60);
-        const s = secs % 60;
-        return `${m}:${s < 10 ? "0" : ""}${s}`;
+    useEffect(() => {
+        if (!popover) return;
+        const outside = (event: MouseEvent) => {
+            if (!dockRef.current?.contains(event.target as Node)) setPopover(null);
+        };
+        const escape = (event: KeyboardEvent) => { if (event.key === "Escape") setPopover(null); };
+        document.addEventListener("mousedown", outside);
+        document.addEventListener("keydown", escape);
+        return () => {
+            document.removeEventListener("mousedown", outside);
+            document.removeEventListener("keydown", escape);
+        };
+    }, [popover]);
+    useEffect(() => { if (isFullScreen) setPopover(null); }, [isFullScreen]);
+    useEffect(() => { setScrubDisplay({ isScrubbing: false, value: 0, holdUntil: 0 }); }, [currentTrack?.path]);
+
+    const toggle = (name: DockPopover) => setPopover(previous => previous === name ? null : name);
+    const applyTimer = (value: number) => {
+        if (!Number.isInteger(value) || value < 1 || value > (timerTab === "time" ? 1440 : 99)) return;
+        if (timerTab === "time") setSleepTimer(value);
+        else setSleepTimerTracks(value);
+        setCustomTimer("");
+        setPopover(null);
     };
 
     return (
-        <footer className="player-dock" style={{
-            height: "90px",
-            backgroundColor: "var(--now-playing-bg)",
-            backdropFilter: "blur(24px)",
-            borderTop: "1px solid var(--border)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            padding: "0 20px",
-            gap: "12px",
-            flexShrink: 0,
-            zIndex: 100,
-            position: "relative"
-        }}>
-            {/* --- LEFT: TRACK INFO & COVER ART --- */}
-            <div style={{ display: "flex", alignItems: "center", gap: "12px", flex: "1 1 240px", maxWidth: "280px", minWidth: 0 }}>
-                <Artwork
-                    src={albumArt}
-                    alt={currentTrack?.title || "Album Art"}
-                    width={52}
-                    height={52}
-                    borderRadius={12}
-                    style={{ boxShadow: "0 6px 16px rgba(0,0,0,0.22)" }}
-                    iconSize={22}
-                />
-
-                <div style={{ overflow: "hidden", flex: 1 }}>
-                    <div style={{
-                        fontSize: "0.92rem",
-                        fontWeight: "700",
-                        color: "var(--text-dark)",
-                        whiteSpace: "nowrap",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis"
-                    }}>
-                        {currentTrack?.title || "No Track Selected"}
-                    </div>
-                    <div style={{
-                        fontSize: "0.78rem",
-                        color: "var(--text-muted)",
-                        whiteSpace: "nowrap",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        marginTop: "2px"
-                    }}>
-                        {currentTrack?.artist || "Choose a song to start"}
-                    </div>
-                </div>
-
-                {/* Favorite Heart Button */}
-                <button
-                    onClick={toggleFavorite}
-                    title={isFavorite ? "Remove from Liked" : "Add to Liked"}
-                    className="icon-btn"
-                    style={{
-                        padding: "6px",
-                        color: isFavorite ? "var(--primary)" : "var(--text-muted)",
-                        transform: isFavorite ? "scale(1.15)" : "scale(1)"
-                    }}
-                >
-                    <svg viewBox="0 0 24 24" fill={isFavorite ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" width="20" height="20">
-                        <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path>
-                    </svg>
-                </button>
-            </div>
-
-            {/* --- CENTER: CONTROLS & WIDE PROPER SEEKBAR --- */}
-            <div style={{
-                display: "flex",
-                flexDirection: "column",
-                alignItems: "center",
-                flex: "2 1 360px",
-                minWidth: "330px",
-                maxWidth: "640px",
-                gap: "6px"
-            }}>
-                {/* Media Buttons */}
-                <div className="dock-transport">
-                    <PlaybackControls
-                        isPlaying={isPlaying}
-                        shuffle={shuffle}
-                        setShuffle={setShuffle}
-                        repeat={repeat}
-                        setRepeat={setRepeat}
-                        togglePause={togglePause}
-                        playNext={playNext}
-                        playPrev={playPrev}
-                        variant="dock"
-                    />
-                    <div ref={queueAnchor} className="dock-queue-anchor">
-                        <button
-                            className="playback-mode-button"
-                            title={`Queue (${queue.length})`}
-                            aria-label={`Queue, ${queue.length} tracks`}
-                            aria-expanded={showQueue}
-                            aria-controls={showQueue ? "dock-queue" : undefined}
-                            onClick={() => { setShowSleepMenu(false); setShowQueue(previous => !previous); }}
-                        >
-                            <QueueIcon />
-                            <span>Queue</span>
-                            {queue.length > 0 && <span className="queue-count">{queue.length}</span>}
-                        </button>
-                        {showQueue && <QueuePanel
-                            id="dock-queue"
-                            queue={queue}
-                            removeFromQueue={removeFromQueue}
-                            moveInQueue={moveInQueue}
-                            clearQueue={clearQueue}
-                            playQueuedTrack={playQueuedTrack}
-                            onClose={() => setShowQueue(false)}
-                        />}
-                    </div>
-                </div>
-
-                {/* SEEKBAR ROW (PROPER POSITION) */}
-                <div style={{ display: "flex", alignItems: "center", width: "100%", gap: "12px" }}>
-                    <span style={{ fontSize: "0.72rem", color: "var(--text-muted)", fontVariantNumeric: "tabular-nums", width: "36px", textAlign: "right" }}>
-                        {formatTime(currentProgress)}
-                    </span>
-                    <Seekbar
-                        progress={progress}
-                        duration={duration}
-                        onSeek={handleSeek}
-                        disabled={!currentTrack || duration <= 0}
-                        onScrubChange={(isScrubbing, value) => setScrubDisplay({
-                            isScrubbing,
-                            value,
-                            holdUntil: isScrubbing ? Date.now() + 10000 : Date.now() + 1200
-                        })}
-                    />
-                    <span style={{ fontSize: "0.72rem", color: "var(--text-muted)", fontVariantNumeric: "tabular-nums", width: "36px" }}>
-                        {formatTime(duration)}
-                    </span>
-                </div>
-            </div>
-
-            {/* --- RIGHT: SLEEP TIMER, VOLUME & EXPLORER --- */}
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: "10px", flex: "0 0 auto" }}>
-                {/* Sleep Timer Button with Popover */}
-                <div style={{ position: "relative" }}>
-                    <button
-                        onClick={() => { setShowQueue(false); setShowSleepMenu(!showSleepMenu); }}
-                        title={
-                            sleepTimerTracksRemaining !== null
-                                ? `Sleep Timer: ${sleepTimerTracksRemaining} ${sleepTimerTracksRemaining === 1 ? "track" : "tracks"} remaining`
-                                : sleepTimerRemaining !== null
-                                    ? `Sleep Timer: ${formatTimer(sleepTimerRemaining)} remaining`
-                                    : "Set Sleep Timer"
-                        }
-                        className="icon-btn"
-                        style={{
-                            padding: "6px 10px",
-                            borderRadius: "16px",
-                            backgroundColor: (sleepTimerRemaining !== null || sleepTimerTracksRemaining !== null) ? "var(--primary-soft)" : "transparent",
-                            color: (sleepTimerRemaining !== null || sleepTimerTracksRemaining !== null) ? "var(--primary)" : "var(--text-muted)",
-                            border: (sleepTimerRemaining !== null || sleepTimerTracksRemaining !== null) ? "1px solid var(--border)" : "1px solid transparent",
-                            fontSize: "0.75rem",
-                            display: "flex",
-                            alignItems: "center",
-                            gap: "6px"
-                        }}
-                    >
-                        {/* Crisp Clock / Sleep Timer SVG */}
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" width="15" height="15">
-                            <circle cx="12" cy="12" r="10"></circle>
-                            <polyline points="12 6 12 12 16 14"></polyline>
-                        </svg>
-                        {sleepTimerTracksRemaining !== null ? (
-                            <span>{sleepTimerTracksRemaining} {sleepTimerTracksRemaining === 1 ? "track" : "tracks"}</span>
-                        ) : sleepTimerRemaining !== null ? (
-                            <span>{formatTimer(sleepTimerRemaining)}</span>
-                        ) : null}
+        <footer ref={dockRef} className="player-dock player-dock--floating" aria-label="Music player">
+            <div className="dock-main">
+                <PlaybackControls isPlaying={isPlaying} shuffle={shuffle} setShuffle={setShuffle} repeat={repeat} setRepeat={setRepeat} togglePause={togglePause} playNext={playNext} playPrev={playPrev} variant="dock" />
+                <div className="dock-track">
+                    <button type="button" className="dock-cover-button" onClick={toggleFullScreen} disabled={!toggleFullScreen} title="Open full screen player" aria-label="Open full screen player">
+                        <Artwork src={albumArt} alt={currentTrack?.title || "No track playing"} width={38} height={38} borderRadius={7} iconSize={20} />
+                        {!!toggleFullScreen && <span className="dock-cover-overlay"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M14 4h6v6M10 20H4v-6M20 4l-6 6M4 20l6-6"/></svg></span>}
                     </button>
-
-                    {/* Sleep Timer Dropdown Popover */}
-                    {showSleepMenu && (
-                        <div
-                            className="glass-card"
-                            style={{
-                                position: "absolute",
-                                bottom: "46px",
-                                right: 0,
-                                width: "220px",
-                                padding: "12px",
-                                borderRadius: "16px",
-                                backgroundColor: "var(--surface-solid)",
-                                boxShadow: "0 10px 30px rgba(0,0,0,0.35)",
-                                display: "flex",
-                                flexDirection: "column",
-                                gap: "8px",
-                                zIndex: 1000,
-                                border: "1px solid var(--border)"
-                            }}
-                        >
-                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                                <span style={{ fontSize: "0.78rem", fontWeight: "700", color: "var(--text-dark)", padding: "0 2px" }}>
-                                    Sleep Timer
-                                </span>
-                                {(sleepTimerRemaining !== null || sleepTimerTracksRemaining !== null) && (
-                                    <span style={{ fontSize: "0.68rem", color: "var(--primary)", fontWeight: "600" }}>
-                                        Active
-                                    </span>
-                                )}
-                            </div>
-
-                            {/* Mode Toggle Tabs (Time vs Tracks) */}
-                            <div style={{
-                                display: "flex",
-                                backgroundColor: "var(--surface)",
-                                borderRadius: "8px",
-                                padding: "2px",
-                                border: "1px solid var(--border)"
-                            }}>
-                                <button
-                                    onClick={() => setSleepTimerTab("time")}
-                                    style={{
-                                        flex: 1,
-                                        padding: "4px 8px",
-                                        fontSize: "0.72rem",
-                                        fontWeight: "700",
-                                        borderRadius: "6px",
-                                        backgroundColor: sleepTimerTab === "time" ? "var(--primary)" : "transparent",
-                                        color: sleepTimerTab === "time" ? "#0c0f14" : "var(--text-muted)",
-                                        border: "none",
-                                        cursor: "pointer",
-                                        transition: "all 0.15s ease"
-                                    }}
-                                >
-                                    ⏱ Minutes
-                                </button>
-                                <button
-                                    onClick={() => setSleepTimerTab("tracks")}
-                                    style={{
-                                        flex: 1,
-                                        padding: "4px 8px",
-                                        fontSize: "0.72rem",
-                                        fontWeight: "700",
-                                        borderRadius: "6px",
-                                        backgroundColor: sleepTimerTab === "tracks" ? "var(--primary)" : "transparent",
-                                        color: sleepTimerTab === "tracks" ? "#0c0f14" : "var(--text-muted)",
-                                        border: "none",
-                                        cursor: "pointer",
-                                        transition: "all 0.15s ease"
-                                    }}
-                                >
-                                    🎵 Tracks
-                                </button>
-                            </div>
-
-                            {/* TAB 1: Minute Presets */}
-                            {sleepTimerTab === "time" ? (
-                                <>
-                                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px" }}>
-                                        {[15, 30, 45, 60].map(mins => (
-                                            <button
-                                                key={mins}
-                                                onClick={() => {
-                                                    setSleepTimer(mins);
-                                                    setShowSleepMenu(false);
-                                                }}
-                                                style={{
-                                                    padding: "6px 8px",
-                                                    borderRadius: "8px",
-                                                    textAlign: "center",
-                                                    fontSize: "0.8rem",
-                                                    color: "var(--text-dark)",
-                                                    backgroundColor: "var(--surface)",
-                                                    border: "1px solid var(--border)",
-                                                    cursor: "pointer"
-                                                }}
-                                                onMouseOver={e => e.currentTarget.style.backgroundColor = "var(--surface-hover)"}
-                                                onMouseOut={e => e.currentTarget.style.backgroundColor = "var(--surface)"}
-                                            >
-                                                {mins}m
-                                            </button>
-                                        ))}
-                                    </div>
-
-                                    {/* Custom Minutes Input */}
-                                    <div style={{ display: "flex", gap: "6px", marginTop: "2px" }}>
-                                        <input
-                                            type="number"
-                                            min="1"
-                                            max="720"
-                                            placeholder="Custom mins"
-                                            value={customMinutes}
-                                            onChange={e => setCustomMinutes(e.target.value)}
-                                            style={{
-                                                flex: 1,
-                                                padding: "6px 8px",
-                                                borderRadius: "8px",
-                                                backgroundColor: "var(--surface)",
-                                                color: "var(--text-dark)",
-                                                border: "1px solid var(--border)",
-                                                fontSize: "0.78rem",
-                                                outline: "none"
-                                            }}
-                                        />
-                                        <button
-                                            onClick={() => {
-                                                const mins = parseInt(customMinutes);
-                                                if (mins > 0) {
-                                                    setSleepTimer(mins);
-                                                    setCustomMinutes("");
-                                                    setShowSleepMenu(false);
-                                                }
-                                            }}
-                                            style={{
-                                                padding: "6px 10px",
-                                                borderRadius: "8px",
-                                                backgroundColor: "var(--primary)",
-                                                color: "#0c0f14",
-                                                fontWeight: "700",
-                                                fontSize: "0.78rem",
-                                                cursor: "pointer",
-                                                border: "none"
-                                            }}
-                                        >
-                                            Set
-                                        </button>
-                                    </div>
-                                </>
-                            ) : (
-                                /* TAB 2: Stop After N Tracks Presets */
-                                <>
-                                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px" }}>
-                                        {[
-                                            { count: 1, label: "1 (This song)" },
-                                            { count: 2, label: "2 Tracks" },
-                                            { count: 3, label: "3 Tracks" },
-                                            { count: 5, label: "5 Tracks" }
-                                        ].map(item => (
-                                            <button
-                                                key={item.count}
-                                                onClick={() => {
-                                                    setSleepTimerTracks(item.count);
-                                                    setShowSleepMenu(false);
-                                                }}
-                                                style={{
-                                                    padding: "6px 6px",
-                                                    borderRadius: "8px",
-                                                    textAlign: "center",
-                                                    fontSize: "0.75rem",
-                                                    fontWeight: "600",
-                                                    color: "var(--text-dark)",
-                                                    backgroundColor: "var(--surface)",
-                                                    border: "1px solid var(--border)",
-                                                    cursor: "pointer",
-                                                    whiteSpace: "nowrap",
-                                                    overflow: "hidden",
-                                                    textOverflow: "ellipsis"
-                                                }}
-                                                onMouseOver={e => e.currentTarget.style.backgroundColor = "var(--surface-hover)"}
-                                                onMouseOut={e => e.currentTarget.style.backgroundColor = "var(--surface)"}
-                                            >
-                                                {item.label}
-                                            </button>
-                                        ))}
-                                    </div>
-
-                                    {/* Custom Tracks Input */}
-                                    <div style={{ display: "flex", gap: "6px", marginTop: "2px" }}>
-                                        <input
-                                            type="number"
-                                            min="1"
-                                            max="99"
-                                            placeholder="Custom tracks"
-                                            value={customTracks}
-                                            onChange={e => setCustomTracks(e.target.value)}
-                                            style={{
-                                                flex: 1,
-                                                padding: "6px 8px",
-                                                borderRadius: "8px",
-                                                backgroundColor: "var(--surface)",
-                                                color: "var(--text-dark)",
-                                                border: "1px solid var(--border)",
-                                                fontSize: "0.78rem",
-                                                outline: "none"
-                                            }}
-                                        />
-                                        <button
-                                            onClick={() => {
-                                                const count = parseInt(customTracks);
-                                                if (count > 0) {
-                                                    setSleepTimerTracks(count);
-                                                    setCustomTracks("");
-                                                    setShowSleepMenu(false);
-                                                }
-                                            }}
-                                            style={{
-                                                padding: "6px 10px",
-                                                borderRadius: "8px",
-                                                backgroundColor: "var(--primary)",
-                                                color: "#0c0f14",
-                                                fontWeight: "700",
-                                                fontSize: "0.78rem",
-                                                cursor: "pointer",
-                                                border: "none"
-                                            }}
-                                        >
-                                            Set
-                                        </button>
-                                    </div>
-                                    <span style={{ fontSize: "0.68rem", color: "var(--text-muted)", opacity: 0.8, lineHeight: 1.3 }}>
-                                        Current song counts as 1. Stops when songs end naturally.
-                                    </span>
-                                </>
-                            )}
-
-                            {/* Cancel / Reset Button */}
-                            {(sleepTimerRemaining !== null || sleepTimerTracksRemaining !== null) && (
-                                <button
-                                    onClick={() => {
-                                        setSleepTimer(null);
-                                        setSleepTimerTracks(null);
-                                        setShowSleepMenu(false);
-                                    }}
-                                    style={{
-                                        padding: "6px 8px",
-                                        borderRadius: "8px",
-                                        textAlign: "center",
-                                        fontSize: "0.78rem",
-                                        fontWeight: "600",
-                                        color: "#ef4444",
-                                        cursor: "pointer",
-                                        borderTop: "1px solid var(--border)",
-                                        backgroundColor: "transparent",
-                                        border: "none",
-                                        marginTop: "4px"
-                                    }}
-                                >
-                                    Cancel sleep timer
-                                </button>
-                            )}
+                    <div className="dock-track-details">
+                        <strong title={currentTrack?.title}>{currentTrack?.title || "No track selected"}</strong>
+                        <span title={currentTrack ? `${currentTrack.artist} — ${currentTrack.album}` : undefined}>{currentTrack ? `${currentTrack.artist} · ${currentTrack.album}` : "Choose a song to start"}</span>
+                        <div className="dock-progress">
+                            <span aria-label="Elapsed time">{formatTime(currentProgress)}</span>
+                            <Seekbar progress={progress} duration={duration} onSeek={handleSeek} disabled={!currentTrack || duration <= 0} trackHeight={2} thumbSize={6} activeThumbSize={10} hitAreaHeight={12} fillColor="var(--player-ink)" thumbColor="var(--player-ink)" onScrubChange={(isScrubbing, value) => setScrubDisplay({ isScrubbing, value, holdUntil: isScrubbing ? Date.now() + 10000 : Date.now() + 1200 })} />
+                            <span aria-label="Track duration">{formatTime(duration)}</span>
                         </div>
-                    )}
+                    </div>
                 </div>
-
-                {/* Explorer */}
-                {handleShowInExplorer && (
-                    <button onClick={handleShowInExplorer} title="Show file in explorer" className="icon-btn">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="16" height="16">
-                            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
-                            <polyline points="15 3 21 3 21 9"></polyline>
-                            <line x1="10" y1="14" x2="21" y2="3"></line>
-                        </svg>
+                <div className="dock-tools">
+                    <button type="button" className={`dock-icon ${isFavorite ? "dock-active" : ""}`} title={isFavorite ? "Remove from favorites" : "Add to favorites"} aria-label="Favorite" aria-pressed={isFavorite} disabled={!currentTrack} onClick={toggleFavorite}>
+                        <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill={isFavorite ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M20.8 4.7a5.6 5.6 0 0 0-7.9 0l-.9 1-.9-1a5.6 5.6 0 0 0-7.9 7.9l8.8 8.5 8.8-8.5a5.6 5.6 0 0 0 0-7.9Z"/></svg>
                     </button>
-                )}
-
-                {/* Lyrics Button */}
-                {toggleLyrics && (
-                    <button
-                        onClick={toggleLyrics}
-                        title={showLyrics ? "Hide lyrics" : "Show lyrics"}
-                        className="icon-btn"
-                        style={{
-                            color: showLyrics ? "var(--primary)" : "var(--text-muted)",
-                            backgroundColor: showLyrics ? "var(--primary-soft)" : "transparent",
-                            borderRadius: "8px",
-                            padding: "6px",
-                            transition: "all 0.18s ease"
-                        }}
-                    >
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" width="16" height="16">
-                            <path d="M9 18V5l12-2v13"></path>
-                            <circle cx="6" cy="18" r="3"></circle>
-                            <circle cx="18" cy="16" r="3"></circle>
-                            <line x1="3" y1="9" x2="9" y2="9"></line>
-                            <line x1="3" y1="13" x2="7" y2="13"></line>
-                        </svg>
-                    </button>
-                )}
-
-                {/* Full Screen Player Button */}
-                {toggleFullScreen && (
-                    <button
-                        onClick={toggleFullScreen}
-                        title={isFullScreen ? "Exit full screen (Esc)" : "Full screen player (F11)"}
-                        className="icon-btn"
-                        style={{
-                            color: isFullScreen ? "var(--primary)" : "var(--text-muted)",
-                            backgroundColor: isFullScreen ? "var(--primary-soft)" : "transparent",
-                            borderRadius: "8px",
-                            padding: "6px",
-                            transition: "all 0.18s ease"
-                        }}
-                    >
-                        {isFullScreen ? (
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" width="16" height="16">
-                                <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"></path>
-                            </svg>
-                        ) : (
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" width="16" height="16">
-                                <path d="M15 3h6v6m0 6v6h-6M9 21H3v-6M3 9V3h6"></path>
-                            </svg>
-                        )}
-                    </button>
-                )}
-
-                {/* Volume Slider Group */}
-                <VolumeControl
-                    volume={volume}
-                    handleVolumeChange={handleVolumeChange}
-                    toggleMute={toggleMute}
-                    variant="dock"
-                />
+                    <div className="dock-queue-anchor">
+                        <button className="dock-icon dock-queue-toggle" title={`Queue (${queue.length})`} aria-label={`Queue, ${queue.length} tracks`} aria-expanded={popover === "queue"} aria-controls={popover === "queue" ? "dock-queue" : undefined} onClick={() => toggle("queue")}>
+                            <QueueIcon />{queue.length > 0 && <span className="queue-count" aria-hidden="true">{queue.length > 99 ? "99+" : queue.length}</span>}
+                        </button>
+                        {popover === "queue" && <QueuePanel id="dock-queue" queue={queue} removeFromQueue={removeFromQueue} moveInQueue={moveInQueue} clearQueue={clearQueue} playQueuedTrack={playQueuedTrack} onClose={() => setPopover(null)} />}
+                    </div>
+                    {toggleLyrics && <button type="button" className={`dock-icon ${showLyrics ? "dock-active" : ""}`} title={showLyrics ? "Hide lyrics" : "Show lyrics"} aria-label="Lyrics" aria-pressed={showLyrics} onClick={() => { setPopover(null); toggleLyrics(); }}>
+                        <svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M4 4h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7l-5 4v-4H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"/><path d="M7 9h10M7 13h6"/></svg>
+                    </button>}
+                    <div className="dock-popover-anchor">
+                        <button type="button" className={`dock-icon ${timerActive ? "dock-active" : ""}`} title={timerLabel ? `Sleep timer: ${timerLabel} remaining` : "Sleep timer"} aria-label="Sleep timer" aria-expanded={popover === "sleep"} onClick={() => toggle("sleep")}>
+                            <svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>
+                            {timerActive && <span className="dock-status-dot" />}
+                        </button>
+                        {popover === "sleep" && <section className="dock-popover dock-timer-panel" aria-label="Sleep timer settings">
+                            <h3>Sleep timer</h3>
+                            {timerLabel && <p className="dock-muted">{timerLabel} remaining</p>}
+                            <div className="dock-tab-switch">
+                                <button className={timerTab === "time" ? "active" : ""} onClick={() => { setTimerTab("time"); setCustomTimer(""); }}>Minutes</button>
+                                <button className={timerTab === "tracks" ? "active" : ""} onClick={() => { setTimerTab("tracks"); setCustomTimer(""); }}>Tracks</button>
+                            </div>
+                            <div className="dock-timer-presets">{(timerTab === "time" ? [15, 30, 45, 60] : [1, 2, 3, 5]).map(value =>
+                                <button key={value} onClick={() => applyTimer(value)}>{value} {timerTab === "time" ? "min" : value === 1 ? "track" : "tracks"}</button>
+                            )}</div>
+                            <form className="dock-timer-custom" onSubmit={event => { event.preventDefault(); applyTimer(Number(customTimer)); }}>
+                                <input aria-label={timerTab === "time" ? "Custom minutes" : "Custom track count"} type="number" min={1} max={timerTab === "time" ? 1440 : 99} step={1} required value={customTimer} onChange={event => setCustomTimer(event.target.value)} placeholder="Custom" />
+                                <button type="submit">Set</button>
+                            </form>
+                            {timerTab === "tracks" && <p className="dock-muted">The current track counts as one.</p>}
+                            {timerActive && <button className="dock-menu-action" onClick={() => { setSleepTimer(null); setSleepTimerTracks(null); setPopover(null); }}>Cancel sleep timer</button>}
+                        </section>}
+                    </div>
+                    <div className="dock-popover-anchor">
+                        <button type="button" className="dock-icon" title={`Volume ${volume}%`} aria-label="Volume" aria-expanded={popover === "volume"} onClick={() => toggle("volume")}>
+                            <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M3 9h4l5-4v14l-5-4H3z"/>{volume === 0 ? <path d="m16 9 5 6m0-6-5 6"/> : <><path d="M16 9a4 4 0 0 1 0 6"/><path d="M19 6a8 8 0 0 1 0 12"/></>}</svg>
+                        </button>
+                        {popover === "volume" && <section className="dock-popover dock-volume-panel" aria-label="Volume settings">
+                            <div className="dock-volume-title"><h3>Volume</h3><span>{volume}%</span></div>
+                            <VolumeControl volume={volume} handleVolumeChange={handleVolumeChange} toggleMute={toggleMute} variant="dock" />
+                        </section>}
+                    </div>
+                    <div className="dock-popover-anchor">
+                        <button type="button" className="dock-icon" title="More player actions" aria-label="More player actions" aria-expanded={popover === "more"} onClick={() => toggle("more")}>
+                            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>
+                        </button>
+                        {popover === "more" && <section className="dock-popover dock-more-panel" aria-label="Player actions">
+                            {toggleFullScreen && <button className="dock-menu-action" onClick={() => { setPopover(null); toggleFullScreen(); }}>Full screen player</button>}
+                            {handleShowInExplorer && <button className="dock-menu-action" disabled={!currentTrack} onClick={() => { setPopover(null); handleShowInExplorer(); }}>Show file in folder</button>}
+                            {onOpenPlaybackSettings && <button className="dock-menu-action" onClick={() => { setPopover(null); onOpenPlaybackSettings(); }}>Playback settings</button>}
+                        </section>}
+                    </div>
+                </div>
             </div>
         </footer>
     );

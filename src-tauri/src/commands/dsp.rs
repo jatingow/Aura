@@ -1,4 +1,5 @@
 use crate::artwork_cache::file_fingerprint;
+use crate::audio::AudioState;
 use crate::database::repositories::settings_repo;
 use crate::database::Database;
 use crate::dsp::analyzer::{generate_waveform_from_file, VisualizationFrame};
@@ -30,9 +31,24 @@ pub fn update_dsp_config(
     mut config: DspConfig,
     dsp: State<'_, Arc<DspSharedState>>,
     db: State<'_, Arc<Database>>,
+    audio: State<'_, AudioState>,
 ) -> DspConfig {
     config.clamp();
+    // Synchronize the engine before changing a prepared next-track policy.
+    let mut engine = audio.inner.lock().ok();
+    if let Some(inner) = engine.as_mut() {
+        inner.sync_completion();
+    }
+    let previous = dsp.snapshot_config().0;
     let updated = dsp.update_config(|c| *c = config);
+    if previous.gapless_enabled != updated.gapless_enabled
+        || previous.crossfade_secs != updated.crossfade_secs
+    {
+        if let Some(inner) = engine.as_mut() {
+            inner.cancel_prepared_track();
+        }
+    }
+    drop(engine);
     if let Ok(mut info) = dsp.technical_info.lock() {
         info.eq_enabled = updated.eq.enabled;
         info.replay_gain_mode = updated.replay_gain_mode;

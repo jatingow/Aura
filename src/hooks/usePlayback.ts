@@ -184,7 +184,8 @@ export function usePlayback({
             addToHistory: boolean = true,
             nextContext?: PlaybackContext,
             nextContextTracks?: Track[],
-            onStarted?: () => void
+            onStarted?: () => void,
+            useManualFade = true
         ) => {
             invalidatePreparation();
             if (nextContext) {
@@ -209,7 +210,7 @@ export function usePlayback({
                     }
 
                     const targetVol = volumeRef.current;
-                    const fDuration = fadeDurationRef.current;
+                    const fDuration = useManualFade ? fadeDurationRef.current : 0;
 
                     if (isPlayingRef.current && fDuration > 0) {
                         const completed = await fadeAudio(
@@ -429,7 +430,8 @@ export function usePlayback({
 
             void handlePlayTrack(
                 resolution.track, resolution.addToHistory, undefined, undefined,
-                resolution.consumeQueue ? () => consumeQueuedTrack(resolution.track) : undefined
+                resolution.consumeQueue ? () => consumeQueuedTrack(resolution.track) : undefined,
+                reason !== "finished"
             );
         },
         [applySnapshotToUi, fadeAudio, handlePlayTrack, notify, stopPlaybackCleanly, tracksRef, invalidatePreparation, consumeQueuedTrack]

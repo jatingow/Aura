@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { Track, theme } from "../types";
 import { formatTime, getAlbumArtCached, getAlbumArtSynchronous } from "../utils";
 import Artwork from "./Artwork";
+import MediaTile from "./shared/MediaTile";
 
 interface MainContentProps {
     tracks: Track[];
@@ -236,7 +237,7 @@ export default function MainContent({
                             padding: "9px 20px",
                             borderRadius: "24px",
                             backgroundColor: "var(--primary)",
-                            color: "#0c0f14",
+                            color: "var(--primary-ink)",
                             fontWeight: "700",
                             fontSize: "0.84rem",
                             boxShadow: "0 4px 16px var(--primary-glow)",
@@ -342,7 +343,7 @@ export default function MainContent({
                                     padding: "10px 24px",
                                     borderRadius: "22px",
                                     backgroundColor: "var(--primary)",
-                                    color: "#0c0f14",
+                                    color: "var(--primary-ink)",
                                     fontWeight: "700",
                                     fontSize: "0.88rem",
                                     boxShadow: "0 4px 16px var(--primary-glow)",
@@ -425,71 +426,20 @@ export default function MainContent({
                     </div>
                 </div>
 
-                <div
-                    ref={carouselRef}
-                    style={{
-                        display: "flex",
-                        gap: "16px",
-                        overflowX: "auto",
-                        paddingBottom: "8px",
-                        scrollbarWidth: "none"
-                    }}
-                >
-                    {albums.map(track => {
-                        return (
-                            <div
-                                key={track.path}
-                                onClick={() => handlePlayTrack(track)}
-                                onContextMenu={e => handleContextMenu(e, track)}
-                                className="glass-card"
-                                style={{
-                                    width: "142px",
-                                    flexShrink: 0,
-                                    padding: "10px",
-                                    cursor: "pointer"
-                                }}
-                            >
-                                <div style={{
-                                    width: "100%",
-                                    aspectRatio: "1 / 1",
-                                    borderRadius: "14px",
-                                    overflow: "hidden",
-                                    backgroundColor: "var(--surface-solid)",
-                                    marginBottom: "10px",
-                                    boxShadow: "0 6px 16px rgba(0,0,0,0.18)"
-                                }}>
-                                    <Artwork
-                                        src={albumArtCache[track.path.toLowerCase()] || null}
-                                        alt={track.album || track.title}
-                                        width="100%"
-                                        height="100%"
-                                        borderRadius={14}
-                                        iconSize={36}
-                                    />
-                                </div>
-                                <div style={{
-                                    fontSize: "0.85rem",
-                                    fontWeight: "700",
-                                    color: "var(--text-dark)",
-                                    whiteSpace: "nowrap",
-                                    overflow: "hidden",
-                                    textOverflow: "ellipsis"
-                                }}>
-                                    {track.artist}
-                                </div>
-                                <div style={{
-                                    fontSize: "0.75rem",
-                                    color: "var(--text-muted)",
-                                    whiteSpace: "nowrap",
-                                    overflow: "hidden",
-                                    textOverflow: "ellipsis",
-                                    marginTop: "2px"
-                                }}>
-                                    {track.album || track.title}
-                                </div>
-                            </div>
-                        );
-                    })}
+                <div ref={carouselRef} className="media-shelf">
+                    {albums.map(track => (
+                        <MediaTile
+                            key={track.path}
+                            title={track.album || track.title}
+                            subtitle={track.artist || "Unknown artist"}
+                            label={`Play ${track.title} from ${track.album || track.title}`}
+                            playback="play"
+                            onClick={() => handlePlayTrack(track)}
+                            onContextMenu={event => handleContextMenu(event, track)}
+                        >
+                            <Artwork src={albumArtCache[track.path.toLowerCase()] || null} alt="" width="100%" height="100%" borderRadius="inherit" iconSize={36} />
+                        </MediaTile>
+                    ))}
 
                     {albums.length === 0 && (
                         <div style={{ color: "var(--text-muted)", fontSize: "0.85rem", padding: "16px" }}>
@@ -632,7 +582,7 @@ export default function MainContent({
                                         height: "32px",
                                         borderRadius: "50%",
                                         backgroundColor: isCurrent ? "var(--primary)" : "var(--surface-solid)",
-                                        color: isCurrent ? "#0c0f14" : "var(--text-dark)",
+                                        color: isCurrent ? "var(--primary-ink)" : "var(--text-dark)",
                                         display: "flex",
                                         alignItems: "center",
                                         justifyContent: "center",

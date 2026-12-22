@@ -1,5 +1,5 @@
 import { ipc } from "./ipc";
-import { ACCENT_COLORS, AccentColor, BaseTheme, Track, UserProfile } from "../types";
+import { ACCENT_COLORS, AccentColor, AccentMode, BaseTheme, Track, UserProfile } from "../types";
 
 export const STORAGE_KEYS = {
     SCHEMA_VERSION: "aura_storage_version",
@@ -7,6 +7,7 @@ export const STORAGE_KEYS = {
     BASE_THEME: "aura_base_theme",
     LEGACY_DARK_MODE: "vibe_dark_mode",
     ACCENT_COLOR: "aura_accent_color",
+    ACCENT_MODE: "aura_accent_mode",
     FADE_DURATION: "aura_fade_duration",
     USER_PROFILE: "aura_user_profile",
     FAVORITES: "vibe_favorites",
@@ -60,7 +61,7 @@ function isValidTrack(item: unknown): item is Track {
 }
 
 const persistedKeys = [
-    STORAGE_KEYS.ACTIVE_TAB, STORAGE_KEYS.BASE_THEME, STORAGE_KEYS.ACCENT_COLOR,
+    STORAGE_KEYS.ACTIVE_TAB, STORAGE_KEYS.BASE_THEME, STORAGE_KEYS.ACCENT_COLOR, STORAGE_KEYS.ACCENT_MODE,
     STORAGE_KEYS.FADE_DURATION, STORAGE_KEYS.USER_PROFILE, STORAGE_KEYS.OFFLINE_MODE,
     STORAGE_KEYS.ONLINE_LYRICS, STORAGE_KEYS.FULLSCREEN_LAYOUT, STORAGE_KEYS.VISUALIZER_MODE
 ] as const;
@@ -135,6 +136,13 @@ export const preferencesStorage = {
     },
     setAccentColor(id: string): void {
         setPreference(STORAGE_KEYS.ACCENT_COLOR, id);
+    },
+    getAccentMode(): AccentMode {
+        // A legacy saved cyan/preset is retained, but artwork is the new default.
+        return safeGet(STORAGE_KEYS.ACCENT_MODE) === "fixed" ? "fixed" : "artwork";
+    },
+    setAccentMode(mode: AccentMode): void {
+        setPreference(STORAGE_KEYS.ACCENT_MODE, mode);
     },
 
     getFadeDuration(): number {

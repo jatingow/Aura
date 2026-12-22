@@ -35,14 +35,20 @@ impl Default for DspConfig {
     }
 }
 
+pub const MAX_CROSSFADE_SECS: f32 = 10.0;
+
 impl DspConfig {
     pub fn clamp(&mut self) {
         self.eq.clamp();
         self.crossfade_secs = if self.crossfade_secs.is_finite() {
-            self.crossfade_secs.clamp(0.0, 12.0)
+            self.crossfade_secs.clamp(0.0, MAX_CROSSFADE_SECS)
         } else {
             0.0
         };
+        if self.crossfade_secs > 0.0 {
+            // Gapless and overlapping crossfade are mutually exclusive modes.
+            self.gapless_enabled = false;
+        }
         self.visualizer_smoothing = if self.visualizer_smoothing.is_finite() {
             self.visualizer_smoothing.clamp(0.0, 0.95)
         } else {

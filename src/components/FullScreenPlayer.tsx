@@ -201,6 +201,7 @@ export default function FullScreenPlayer({
 
     return (
         <div
+            className="aura-fullscreen-player"
             onMouseMove={wakeControls}
             onClick={wakeControls}
             style={{
@@ -548,7 +549,7 @@ export default function FullScreenPlayer({
                                     fontSize: "0.8rem",
                                     fontWeight: active ? "700" : "500",
                                     backgroundColor: active ? "var(--primary)" : "transparent",
-                                    color: active ? "#0c0f14" : "rgba(255,255,255,0.75)",
+                                    color: active ? "var(--primary-ink)" : "rgba(255,255,255,0.75)",
                                     cursor: "pointer",
                                     transition: "all 0.18s ease"
                                 }}
@@ -590,7 +591,7 @@ export default function FullScreenPlayer({
                             borderRadius: "10px",
                             border: "1px solid rgba(255,255,255,0.18)",
                             backgroundColor: showAudioInfo ? "var(--primary)" : "rgba(0,0,0,0.45)",
-                            color: showAudioInfo ? "#0c0f14" : "#ffffff",
+                            color: showAudioInfo ? "var(--primary-ink)" : "#ffffff",
                             fontSize: "0.78rem",
                             fontWeight: "700",
                             cursor: "pointer"

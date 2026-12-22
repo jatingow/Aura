@@ -1,9 +1,9 @@
-import { useState, useEffect, useRef, useCallback, lazy, Suspense } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from "react";
 import {
   Track,
   BaseTheme,
   AccentColor,
-  themePalettes,
+  AccentMode,
   UserProfile
 } from "./types";
 import { ipc, formatIpcError } from "./services/ipc";
@@ -11,6 +11,8 @@ import { preferencesStorage } from "./services/persistence";
 import { useLibrary } from "./hooks/useLibrary";
 import { usePlayback } from "./hooks/usePlayback";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
+import { useArtworkColor } from "./hooks/useArtworkColor";
+import { resolveArtworkTheme } from "./services/artworkTheme";
 import TitleBar from "./components/TitleBar";
 import Sidebar from "./components/Sidebar";
 import Library from "./components/Library";
@@ -34,6 +36,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState(() => preferencesStorage.getActiveTab());
   const [baseTheme, setBaseTheme] = useState<BaseTheme>(() => preferencesStorage.getBaseTheme());
   const [accentColor, setAccentColor] = useState<AccentColor>(() => preferencesStorage.getAccentColor());
+  const [accentMode, setAccentMode] = useState<AccentMode>(() => preferencesStorage.getAccentMode());
   const [fadeDuration, setFadeDuration] = useState<number>(() => preferencesStorage.getFadeDuration());
   const [profile, setProfile] = useState<UserProfile>(() => preferencesStorage.getUserProfile());
 
@@ -41,6 +44,7 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState("");
   const [notification, setNotification] = useState<string | null>(null);
   const [showLyrics, setShowLyrics] = useState(false);
+  const [browsedArtwork, setBrowsedArtwork] = useState<string | null>(null);
   const [isFullScreenPlayer, setIsFullScreenPlayer] = useState(false);
 
   const isFullScreenPlayerRef = useRef(isFullScreenPlayer);
@@ -58,6 +62,7 @@ export default function App() {
       setActiveTab(preferencesStorage.getActiveTab());
       setBaseTheme(preferencesStorage.getBaseTheme());
       setAccentColor(preferencesStorage.getAccentColor());
+      setAccentMode(preferencesStorage.getAccentMode());
       setFadeDuration(preferencesStorage.getFadeDuration());
       setProfile(preferencesStorage.getUserProfile());
     };
@@ -69,6 +74,7 @@ export default function App() {
   useEffect(() => { preferencesStorage.setActiveTab(activeTab); }, [activeTab]);
   useEffect(() => { preferencesStorage.setBaseTheme(baseTheme); }, [baseTheme]);
   useEffect(() => { preferencesStorage.setAccentColor(accentColor.id); }, [accentColor.id]);
+  useEffect(() => { preferencesStorage.setAccentMode(accentMode); }, [accentMode]);
   useEffect(() => { preferencesStorage.setFadeDuration(fadeDuration); }, [fadeDuration]);
   useEffect(() => { preferencesStorage.setUserProfile(profile); }, [profile]);
 
@@ -97,7 +103,16 @@ export default function App() {
     currentTrackRef: playback.currentTrackRef
   });
 
-  const activeBase = themePalettes[baseTheme];
+  const artSource = !isFullScreenPlayer && activeTab === "albums" && browsedArtwork ? browsedArtwork : playback.albumArt;
+  const artworkColor = useArtworkColor(artSource);
+  const { surface: activeBase, accent, immersiveAccent, wash } = useMemo(
+    () => resolveArtworkTheme(baseTheme, accentMode, accentColor, artworkColor),
+    [baseTheme, accentMode, accentColor, artworkColor]
+  );
+  const artworkPreview = useMemo(() => {
+    const preview = resolveArtworkTheme(baseTheme, "artwork", accentColor, artworkColor);
+    return [preview.accent.primary, preview.surface.nowPlayingBg, preview.surface.background];
+  }, [baseTheme, accentColor, artworkColor]);
   const isCurrentFavorite = playback.currentTrack
     ? library.favorites.includes(playback.currentTrack.path)
     : false;
@@ -118,7 +133,7 @@ export default function App() {
   };
 
   return (
-    <div style={{
+    <div className={`aura-shell theme-${baseTheme}`} style={{
       display: "flex",
       flexDirection: "column",
       height: "100vh",
@@ -128,26 +143,49 @@ export default function App() {
       color: "var(--text-dark)",
       fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
     }}>
-      {/* Dynamic CSS variables: Base Palette + ONLY Accent Color changes! */}
+      {/* Tonal surface and control colors derive from artwork by default. */}
       <style>{`
         :root {
+          color-scheme: ${baseTheme === "light" ? "light" : "dark"};
           --bg: ${activeBase.background};
           --surface: ${activeBase.surface};
           --surface-solid: ${activeBase.surfaceSolid};
           --surface-hover: ${activeBase.surfaceHover};
           --card-bg: ${activeBase.cardBg};
           --sidebar: ${activeBase.sidebar};
-          --primary: ${accentColor.primary};
-          --primary-hover: ${accentColor.hover};
-          --primary-soft: ${accentColor.soft};
+          --primary: ${accent.primary};
+          --primary-hover: ${accent.hover};
+          --primary-soft: ${accent.soft};
+          --primary-ink: ${accent.onPrimary};
+          --accent-primary: ${accent.primary};
+          --bg-subtle: ${activeBase.surfaceHover};
           --text-dark: ${activeBase.textDark};
           --text-muted: ${activeBase.textMuted};
           --border: ${activeBase.border};
+          --border-color: ${activeBase.border};
           --slider-track: ${activeBase.sliderTrack};
           --scrollbar: ${activeBase.scrollbar};
           --scrollbar-hover: ${activeBase.scrollbarHover};
           --now-playing-bg: ${activeBase.nowPlayingBg};
           --heroGradient: ${activeBase.heroGradient};
+          --artwork-wash: ${wash};
+          --player-ink: ${accent.primary};
+          --player-play-bg: ${accent.primary};
+          --player-play-ink: ${accent.onPrimary};
+          --primary-glow: transparent;
+        }
+        .aura-fullscreen-player {
+          color-scheme: dark;
+          --select-bg: #1d2027;
+          --select-text: #f4f4f6;
+          --primary: ${immersiveAccent.primary};
+          --primary-hover: ${immersiveAccent.hover};
+          --primary-soft: ${immersiveAccent.soft};
+          --primary-ink: ${immersiveAccent.onPrimary};
+          --accent-primary: ${immersiveAccent.primary};
+          --player-ink: ${immersiveAccent.primary};
+          --player-play-bg: ${immersiveAccent.primary};
+          --player-play-ink: ${immersiveAccent.onPrimary};
         }
       `}</style>
 
@@ -179,13 +217,7 @@ export default function App() {
         />
 
         {/* 2. MAIN CENTER & RIGHT VIEWS */}
-        <div style={{
-          flex: 1,
-          display: "flex",
-          overflow: "hidden",
-          padding: "16px 22px",
-          gap: "20px"
-        }}>
+        <div className="aura-workspace">
           <Suspense fallback={<main className="glass-panel" style={{ flex: 1, borderRadius: "24px" }} />}>
             {activeTab === "settings" ? (
             <Settings
@@ -203,6 +235,9 @@ export default function App() {
               setBaseTheme={setBaseTheme}
               accentColor={accentColor}
               setAccentColor={setAccentColor}
+              accentMode={accentMode}
+              setAccentMode={setAccentMode}
+              artworkPreview={artworkPreview}
               fadeDuration={fadeDuration}
               setFadeDuration={setFadeDuration}
               tracks={library.tracks}
@@ -249,6 +284,8 @@ export default function App() {
               handlePlayTrack={playback.handlePlayTrack}
               handleContextMenu={handleContextMenu}
               addToQueue={playback.addToQueue}
+              setShuffle={playback.setShuffle}
+              onAlbumArtworkChange={setBrowsedArtwork}
               onMetadataSaved={updated => {
                 library.applyEditedTrack(updated);
                 playback.applyEditedTrack(updated);
@@ -325,49 +362,50 @@ export default function App() {
               }}
             />
           )}
+
+          {/* 3. FLOATING PLAYER — anchored to the main workspace, not a separate row. */}
+          <PlayerDock
+            currentTrack={playback.currentTrack}
+            albumArt={playback.albumArt}
+            isPlaying={playback.isPlaying}
+            progress={playback.progress}
+            togglePause={playback.togglePause}
+            playNext={playback.playNext}
+            playPrev={playback.playPrev}
+            handleSeek={playback.handleSeek}
+            volume={playback.volume}
+            handleVolumeChange={playback.handleVolumeChange}
+            toggleMute={playback.toggleMute}
+            shuffle={playback.shuffle}
+            setShuffle={playback.setShuffle}
+            repeat={playback.repeat}
+            setRepeat={playback.setRepeat}
+            queue={playback.queue}
+            removeFromQueue={playback.removeFromQueue}
+            moveInQueue={playback.moveInQueue}
+            clearQueue={playback.clearQueue}
+            playQueuedTrack={playback.playQueuedTrack}
+            isFavorite={isCurrentFavorite}
+            toggleFavorite={() => playback.currentTrack && library.toggleFavorite(playback.currentTrack.path)}
+            handleShowInExplorer={handleShowInExplorer}
+            onOpenPlaybackSettings={() => setActiveTab("settings")}
+            sleepTimerRemaining={playback.sleepTimerRemaining}
+            sleepTimerTracksRemaining={playback.sleepTimerTracksRemaining}
+            setSleepTimer={playback.setSleepTimer}
+            setSleepTimerTracks={playback.setSleepTimerTracks}
+            showLyrics={showLyrics}
+            toggleLyrics={() => setShowLyrics(prev => !prev)}
+            isFullScreen={isFullScreenPlayer}
+            toggleFullScreen={() => {
+              setIsFullScreenPlayer(prev => {
+                const next = !prev;
+                void ipc.toggleFullscreen();
+                return next;
+              });
+            }}
+          />
         </div>
       </div>
-
-      {/* 3. BOTTOM PLAYER DOCK */}
-      <PlayerDock
-        currentTrack={playback.currentTrack}
-        albumArt={playback.albumArt}
-        isPlaying={playback.isPlaying}
-        progress={playback.progress}
-        togglePause={playback.togglePause}
-        playNext={playback.playNext}
-        playPrev={playback.playPrev}
-        handleSeek={playback.handleSeek}
-        volume={playback.volume}
-        handleVolumeChange={playback.handleVolumeChange}
-        toggleMute={playback.toggleMute}
-        shuffle={playback.shuffle}
-        setShuffle={playback.setShuffle}
-        repeat={playback.repeat}
-        setRepeat={playback.setRepeat}
-        queue={playback.queue}
-        removeFromQueue={playback.removeFromQueue}
-        moveInQueue={playback.moveInQueue}
-        clearQueue={playback.clearQueue}
-        playQueuedTrack={playback.playQueuedTrack}
-        isFavorite={isCurrentFavorite}
-        toggleFavorite={() => playback.currentTrack && library.toggleFavorite(playback.currentTrack.path)}
-        handleShowInExplorer={handleShowInExplorer}
-        sleepTimerRemaining={playback.sleepTimerRemaining}
-        sleepTimerTracksRemaining={playback.sleepTimerTracksRemaining}
-        setSleepTimer={playback.setSleepTimer}
-        setSleepTimerTracks={playback.setSleepTimerTracks}
-        showLyrics={showLyrics}
-        toggleLyrics={() => setShowLyrics(prev => !prev)}
-        isFullScreen={isFullScreenPlayer}
-        toggleFullScreen={() => {
-          setIsFullScreenPlayer(prev => {
-            const next = !prev;
-            void ipc.toggleFullscreen();
-            return next;
-          });
-        }}
-      />
 
       {/* 4. FULL SCREEN IMMERSIVE PLAYER */}
       {isFullScreenPlayer && (

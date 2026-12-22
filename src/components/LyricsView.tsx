@@ -523,7 +523,7 @@ export default function LyricsView({
                                     borderRadius: "4px",
                                     fontWeight: "600",
                                     backgroundColor: viewMode === "synced" ? "var(--primary)" : "transparent",
-                                    color: viewMode === "synced" ? "#0c0f14" : "var(--text-muted)"
+                                    color: viewMode === "synced" ? "var(--primary-ink)" : "var(--text-muted)"
                                 }}
                             >
                                 Synced
@@ -536,7 +536,7 @@ export default function LyricsView({
                                     borderRadius: "4px",
                                     fontWeight: "600",
                                     backgroundColor: viewMode === "plain" ? "var(--primary)" : "transparent",
-                                    color: viewMode === "plain" ? "#0c0f14" : "var(--text-muted)"
+                                    color: viewMode === "plain" ? "var(--primary-ink)" : "var(--text-muted)"
                                 }}
                             >
                                 Plain
@@ -550,7 +550,7 @@ export default function LyricsView({
             <div
                 ref={scrollContainerRef}
                 onScroll={handleScroll}
-                className="glass-panel"
+                className="glass-panel aura-dock-scroll-region"
                 style={{
                     flex: 1,
                     overflowY: "auto",
@@ -640,7 +640,7 @@ export default function LyricsView({
                                         padding: "8px 14px",
                                         borderRadius: "10px",
                                         backgroundColor: "var(--primary)",
-                                        color: "#0c0f14",
+                                        color: "var(--primary-ink)",
                                         fontWeight: "700",
                                         fontSize: "0.8rem",
                                         cursor: "pointer"
@@ -811,13 +811,13 @@ export default function LyricsView({
                     }}
                     style={{
                         position: "absolute",
-                        bottom: "16px",
+                        bottom: "calc(16px + var(--dock-clearance, 0px))",
                         left: "50%",
                         transform: "translateX(-50%)",
                         padding: "6px 14px",
                         borderRadius: "20px",
                         backgroundColor: "var(--primary)",
-                        color: "#0c0f14",
+                        color: "var(--primary-ink)",
                         fontSize: "0.78rem",
                         fontWeight: "700",
                         boxShadow: "0 6px 18px rgba(0,0,0,0.35)",

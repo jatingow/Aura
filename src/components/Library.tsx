@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import { Track, theme } from "../types";
 import { formatTime } from "../utils";
 import Artwork from "./Artwork";
+import MediaTile from "./shared/MediaTile";
 import { ipc } from "../services/ipc";
 import { loadTrackPages } from "../services/libraryQueries";
 
@@ -22,6 +23,7 @@ interface LibraryProps {
 const VIRTUALIZATION_THRESHOLD = 80;
 const ROW_HEIGHT = 60;
 const OVERSCAN = 8;
+const GRID_PAGE_SIZE = 200;
 
 function LibraryComponent({
     tracks,
@@ -36,7 +38,8 @@ function LibraryComponent({
     toggleFavorite,
     filterOnlyFavorites = false
 }: LibraryProps) {
-    const [viewMode, setViewMode] = useState<"list" | "grid">("list");
+    const [viewMode, setViewMode] = useState<"list" | "grid">("grid");
+    const [gridLimit, setGridLimit] = useState(GRID_PAGE_SIZE);
     const [sortMode, setSortMode] = useState<"newest" | "a-z" | "artist" | "duration">("newest");
     const [debouncedQuery, setDebouncedQuery] = useState(searchQuery);
     const [searchResults, setSearchResults] = useState<Track[] | null>(null);
@@ -101,6 +104,12 @@ function LibraryComponent({
         return sorted;
     }, [tracks, filterOnlyFavorites, favoriteSet, debouncedQuery, sortMode, searchResults]);
 
+    useEffect(() => {
+        setGridLimit(GRID_PAGE_SIZE);
+        setScrollTop(0);
+        scrollContainerRef.current?.scrollTo({ top: 0 });
+    }, [viewMode, sortMode, debouncedQuery, filterOnlyFavorites]);
+
     const useVirtualList = viewMode === "list" && sortedTracks.length > VIRTUALIZATION_THRESHOLD;
     const totalHeight = sortedTracks.length * ROW_HEIGHT;
     const startIdx = useVirtualList
@@ -120,33 +129,22 @@ function LibraryComponent({
                     setScrollTop(e.currentTarget.scrollTop);
                 }
             }}
-            className="glass-panel"
+            className="glass-panel library-view"
             style={{
                 flex: 1,
                 display: "flex",
                 flexDirection: "column",
                 height: "100%",
                 overflowY: "auto",
-                padding: "24px 28px",
                 borderRadius: "24px"
             }}
         >
             {/* Header controls */}
-            <div
-                style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    marginBottom: "22px"
-                }}
-            >
+            <div className="library-heading">
                 <div>
                     <h2
                         style={{
-                            fontSize: "1.7rem",
-                            fontWeight: "800",
-                            color: "var(--text-dark)",
-                            margin: "0 0 4px 0"
+                            color: "var(--text-dark)"
                         }}
                     >
                         {filterOnlyFavorites ? "Liked Songs" : "Your Music Library"}
@@ -156,7 +154,7 @@ function LibraryComponent({
                     </span>
                 </div>
 
-                <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+                <div className="library-heading-controls">
                     <input
                         type="search"
                         placeholder="Filter tracks..."
@@ -175,6 +173,7 @@ function LibraryComponent({
                     />
 
                     <select
+                        aria-label="Sort music library"
                         value={sortMode}
                         onChange={(e) =>
                             setSortMode(e.target.value as "newest" | "a-z" | "artist" | "duration")
@@ -208,13 +207,15 @@ function LibraryComponent({
                         <button
                             onClick={() => setViewMode("list")}
                             title="List View"
+                            aria-label="List view"
+                            aria-pressed={viewMode === "list"}
                             className="icon-btn"
                             style={{
                                 padding: "6px",
                                 borderRadius: "8px",
                                 backgroundColor:
                                     viewMode === "list" ? "var(--primary)" : "transparent",
-                                color: viewMode === "list" ? "#0c0f14" : "var(--text-muted)"
+                                color: viewMode === "list" ? "var(--primary-ink)" : "var(--text-muted)"
                             }}
                         >
                             <svg
@@ -236,13 +237,15 @@ function LibraryComponent({
                         <button
                             onClick={() => setViewMode("grid")}
                             title="Grid View"
+                            aria-label="Grid view"
+                            aria-pressed={viewMode === "grid"}
                             className="icon-btn"
                             style={{
                                 padding: "6px",
                                 borderRadius: "8px",
                                 backgroundColor:
                                     viewMode === "grid" ? "var(--primary)" : "transparent",
-                                color: viewMode === "grid" ? "#0c0f14" : "var(--text-muted)"
+                                color: viewMode === "grid" ? "var(--primary-ink)" : "var(--text-muted)"
                             }}
                         >
                             <svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16">
@@ -258,6 +261,7 @@ function LibraryComponent({
 
             {viewMode === "list" ? (
                 <div
+                    className="library-track-list"
                     style={
                         useVirtualList
                             ? {
@@ -267,9 +271,7 @@ function LibraryComponent({
                               }
                             : {
                                   display: "flex",
-                                  flexDirection: "column",
-                                  gap: "6px",
-                                  paddingBottom: "20px"
+                                  flexDirection: "column"
                               }
                     }
                 >
@@ -291,7 +293,7 @@ function LibraryComponent({
                                               top: `${idx * ROW_HEIGHT}px`,
                                               left: 0,
                                               right: 0,
-                                              height: `${ROW_HEIGHT - 6}px`
+                                              height: `${ROW_HEIGHT}px`
                                           }
                                         : undefined
                                 }
@@ -397,6 +399,7 @@ function LibraryComponent({
                                 </button>
 
                                 <button
+                                    aria-label={`${isCurrent && isPlaying ? "Pause" : "Play"} ${track.title}`}
                                     onClick={(e) => {
                                         e.stopPropagation();
                                         if (isCurrent) togglePause();
@@ -405,96 +408,51 @@ function LibraryComponent({
                                     style={{
                                         width: "32px",
                                         height: "32px",
+                                        flexShrink: 0,
                                         borderRadius: "50%",
-                                        backgroundColor: isCurrent
-                                            ? "var(--primary)"
-                                            : "var(--surface-solid)",
-                                        color: isCurrent ? "#0c0f14" : "var(--text-dark)",
+                                        backgroundColor: "transparent",
+                                        color: isCurrent ? "var(--primary)" : "var(--text-dark)",
                                         display: "flex",
                                         alignItems: "center",
                                         justifyContent: "center",
-                                        border: `1px solid ${theme.border}`
+                                        border: "none"
                                     }}
                                 >
-                                    {isCurrent && isPlaying ? "⏸" : "▶"}
+                                    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                                        {isCurrent && isPlaying ? <><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></> : <path d="M7 4v16l13-8z"/>}
+                                    </svg>
                                 </button>
                             </div>
                         );
                     })}
                 </div>
             ) : (
-                <div
-                    style={{
-                        display: "grid",
-                        gridTemplateColumns: "repeat(auto-fill, minmax(140px, 1fr))",
-                        gap: "16px",
-                        paddingBottom: "24px"
-                    }}
-                >
-                    {sortedTracks.slice(0, 200).map((track) => {
-                        const isCurrent = currentTrack?.path === track.path;
-                        return (
-                            <div
-                                key={track.id || track.path}
-                                onClick={() => handlePlayTrack(track)}
-                                onContextMenu={(e) => handleContextMenu(e, track)}
-                                className="glass-card"
-                                style={{
-                                    padding: "10px",
-                                    cursor: "pointer",
-                                    border: isCurrent
-                                        ? "1px solid var(--primary)"
-                                        : `1px solid ${theme.border}`
-                                }}
-                            >
-                                <div
-                                    style={{
-                                        width: "100%",
-                                        aspectRatio: "1",
-                                        borderRadius: "12px",
-                                        overflow: "hidden",
-                                        backgroundColor: "var(--surface-solid)",
-                                        marginBottom: "8px"
-                                    }}
+                <>
+                    <div className="media-grid">
+                        {sortedTracks.slice(0, gridLimit).map((track) => {
+                            const isCurrent = currentTrack?.path === track.path;
+                            return (
+                                <MediaTile
+                                    key={track.id || track.path}
+                                    title={track.title}
+                                    subtitle={track.artist || "Unknown artist"}
+                                    label={`${isCurrent && isPlaying ? "Pause" : "Play"} ${track.title} by ${track.artist || "Unknown artist"}`}
+                                    active={isCurrent}
+                                    playback={isCurrent && isPlaying ? "pause" : "play"}
+                                    onClick={() => isCurrent ? togglePause() : handlePlayTrack(track)}
+                                    onContextMenu={event => handleContextMenu(event, track)}
                                 >
-                                    <Artwork
-                                        trackPath={track.path}
-                                        trackId={track.id}
-                                        alt={track.title}
-                                        width="100%"
-                                        height="100%"
-                                        borderRadius={12}
-                                        iconSize={32}
-                                    />
-                                </div>
-                                <div
-                                    style={{
-                                        fontSize: "0.85rem",
-                                        fontWeight: "700",
-                                        color: isCurrent ? "var(--primary)" : "var(--text-dark)",
-                                        whiteSpace: "nowrap",
-                                        overflow: "hidden",
-                                        textOverflow: "ellipsis"
-                                    }}
-                                >
-                                    {track.title}
-                                </div>
-                                <div
-                                    style={{
-                                        fontSize: "0.75rem",
-                                        color: "var(--text-muted)",
-                                        whiteSpace: "nowrap",
-                                        overflow: "hidden",
-                                        textOverflow: "ellipsis",
-                                        marginTop: "2px"
-                                    }}
-                                >
-                                    {track.artist}
-                                </div>
-                            </div>
-                        );
-                    })}
-                </div>
+                                    <Artwork trackPath={track.path} trackId={track.id} alt="" width="100%" height="100%" borderRadius="inherit" iconSize={36} />
+                                </MediaTile>
+                            );
+                        })}
+                    </div>
+                    {gridLimit < sortedTracks.length && (
+                        <button className="media-grid-more" onClick={() => setGridLimit(limit => limit + GRID_PAGE_SIZE)}>
+                            Show more songs ({sortedTracks.length - gridLimit} remaining)
+                        </button>
+                    )}
+                </>
             )}
 
             {sortedTracks.length === 0 && (

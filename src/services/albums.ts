@@ -27,7 +27,9 @@ export interface AlbumGroup {
     tracks: Track[];
 }
 
-export function groupAlbums(tracks: Track[]): AlbumGroup[] {
+export type AlbumSortMode = "title-asc" | "title-desc" | "artist-asc";
+
+export function groupAlbums(tracks: Track[], sortMode: AlbumSortMode = "title-asc"): AlbumGroup[] {
     const groups = new Map<string, AlbumGroup>();
     for (const track of tracks) {
         const key = albumKey(track);
@@ -39,5 +41,10 @@ export function groupAlbums(tracks: Track[]): AlbumGroup[] {
         group.tracks.push(track);
     }
     return [...groups.values()].map(group => ({ ...group, tracks: orderAlbumTracks(group.tracks) }))
-        .sort((a, b) => collator.compare(a.title, b.title) || collator.compare(a.artist, b.artist));
+        .sort((a, b) => {
+            const title = collator.compare(a.title, b.title);
+            const artist = collator.compare(a.artist, b.artist);
+            if (sortMode === "artist-asc") return artist || title;
+            return (sortMode === "title-desc" ? -title : title) || artist;
+        });
 }

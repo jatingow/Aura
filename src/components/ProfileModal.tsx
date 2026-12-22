@@ -198,7 +198,7 @@ export default function ProfileModal({ profile, onSaveProfile, onClose, tracks }
                         padding: "11px 0",
                         borderRadius: "14px",
                         backgroundColor: "var(--primary)",
-                        color: "#0c0f14",
+                        color: "var(--primary-ink)",
                         fontWeight: "700",
                         fontSize: "0.9rem",
                         cursor: "pointer",

@@ -273,6 +273,7 @@ export default function GenresView({
                                 </button>
 
                                 <button
+                                    aria-label={`${isCurrent && isPlaying ? "Pause" : "Play"} ${track.title}`}
                                     onClick={e => {
                                         e.stopPropagation();
                                         if (isCurrent) togglePause();
@@ -283,14 +284,16 @@ export default function GenresView({
                                         height: "30px",
                                         borderRadius: "50%",
                                         backgroundColor: isCurrent ? "var(--primary)" : "var(--surface-solid)",
-                                        color: isCurrent ? "#0c0f14" : "var(--text-dark)",
+                                        color: isCurrent ? "var(--primary-ink)" : "var(--text-dark)",
                                         display: "flex",
                                         alignItems: "center",
                                         justifyContent: "center",
                                         border: "1px solid var(--border)"
                                     }}
                                 >
-                                    {isCurrent && isPlaying ? "⏸" : "▶"}
+                                    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                                        {isCurrent && isPlaying ? <><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></> : <path d="M7 4v16l13-8z"/>}
+                                    </svg>
                                 </button>
                             </div>
                         );

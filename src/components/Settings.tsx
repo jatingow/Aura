@@ -1,7 +1,8 @@
 import { useState, useEffect } from "react";
 import { ipc, formatIpcError } from "../services/ipc";
-import { AudioDeviceInfo, BaseTheme, AccentColor, ACCENT_COLORS, DspConfig, MusicFolderRecord, ReplayGainMode, ScanProgressEvent, Track } from "../types";
+import { AudioDeviceInfo, BaseTheme, AccentColor, AccentMode, ACCENT_COLORS, DspConfig, MusicFolderRecord, ReplayGainMode, ScanProgressEvent, Track } from "../types";
 import EqualizerPanel from "./EqualizerPanel";
+import TransitionSettings from "./shared/TransitionSettings";
 import { clearArtworkCache } from "../utils";
 import {
     isOfflineModeEnabled,
@@ -27,6 +28,9 @@ interface SettingsProps {
     setBaseTheme: (theme: BaseTheme) => void;
     accentColor: AccentColor;
     setAccentColor: (accent: AccentColor) => void;
+    accentMode: AccentMode;
+    setAccentMode: (mode: AccentMode) => void;
+    artworkPreview: string[];
     fadeDuration: number;
     setFadeDuration: (ms: number) => void;
     tracks: Track[];
@@ -50,6 +54,9 @@ export default function Settings({
     setBaseTheme,
     accentColor,
     setAccentColor,
+    accentMode,
+    setAccentMode,
+    artworkPreview,
     fadeDuration,
     setFadeDuration,
     tracks,
@@ -82,15 +89,14 @@ export default function Settings({
             .catch(() => {});
     }, []);
 
-    const handleUpdateDspConfig = (next: DspConfig) => {
-        setDspConfig(next);
-        void ipc
-            .updateDspConfig(next)
-            .then((updated) => {
-                setDspConfig(updated);
-                onRefreshDspConfig?.();
-            })
-            .catch((err) => notify(`DSP update error: ${formatIpcError(err)}`));
+    const handleUpdateDspConfig = async (next: DspConfig) => {
+        try {
+            const updated = await ipc.updateDspConfig(next);
+            setDspConfig(updated);
+            onRefreshDspConfig?.();
+        } catch (err) {
+            notify(`DSP update error: ${formatIpcError(err)}`);
+        }
     };
 
     const handleResetDspDefaults = () => {
@@ -220,7 +226,7 @@ export default function Settings({
                         Theme & Color Accent
                     </h3>
                     <p style={{ margin: 0, color: "var(--text-muted)", fontSize: "0.82rem" }}>
-                        Select your base backdrop and your personalized accent color.
+                        Let album artwork set the palette, or choose a fixed color.
                     </p>
                 </div>
 
@@ -233,7 +239,7 @@ export default function Settings({
                         {[
                             {
                                 id: "dark",
-                                label: "Dark Slate",
+                                label: "Dark",
                                 icon: (
                                     <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                         <path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8Z" />
@@ -252,7 +258,7 @@ export default function Settings({
                             },
                             {
                                 id: "light",
-                                label: "Alabaster Light",
+                                label: "Light",
                                 icon: (
                                     <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                                         <circle cx="12" cy="12" r="4" />
@@ -265,6 +271,7 @@ export default function Settings({
                             return (
                                 <button
                                     key={t.id}
+                                    aria-pressed={isSelected}
                                     onClick={() => setBaseTheme(t.id as BaseTheme)}
                                     style={{
                                         padding: "10px 18px",
@@ -291,17 +298,27 @@ export default function Settings({
                     </div>
                 </div>
 
-                {/* Accent Color Chooser */}
-                <div>
-                    <span style={{ fontSize: "0.78rem", fontWeight: "700", color: "var(--text-muted)", display: "block", marginBottom: "8px" }}>
-                        Accent Color (Changes Highlights & Buttons)
-                    </span>
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: "12px", alignItems: "center" }}>
+                <fieldset className="color-source-settings">
+                    <legend>Color source</legend>
+                    <div className="color-source-options">
+                        <label className={`color-source-option ${accentMode === "artwork" ? "selected" : ""}`}>
+                            <input type="radio" name="accent-mode" checked={accentMode === "artwork"} onChange={() => setAccentMode("artwork")} />
+                            <div className="artwork-palette-preview" aria-hidden="true">{artworkPreview.map((color, index) => <span key={index} style={{backgroundColor: color}} />)}</div>
+                            <strong>Album artwork</strong><small>Default · Colors adapt to the album you're viewing or playing.</small>
+                        </label>
+                        <label className={`color-source-option ${accentMode === "fixed" ? "selected" : ""}`}>
+                            <input type="radio" name="accent-mode" checked={accentMode === "fixed"} onChange={() => setAccentMode("fixed")} />
+                            <div className="fixed-palette-preview" aria-hidden="true" style={{backgroundColor: accentColor.primary}} />
+                            <strong>Fixed accent</strong><small>Keep your chosen color across albums.</small>
+                        </label>
+                    </div>
+                    {accentMode === "fixed" && <div className="fixed-accent-options" role="group" aria-label="Accent colors">
                         {ACCENT_COLORS.map(acc => {
                             const isSelected = accentColor.id === acc.id;
                             return (
                                 <button
                                     key={acc.id}
+                                    aria-pressed={isSelected}
                                     onClick={() => setAccentColor(acc)}
                                     style={{
                                         display: "flex",
@@ -328,8 +345,8 @@ export default function Settings({
                                 </button>
                             );
                         })}
-                    </div>
-                </div>
+                    </div>}
+                </fieldset>
             </div>
 
             {/* 2. AUDIO ENGINE & FADE DURATION */}
@@ -339,14 +356,16 @@ export default function Settings({
                         Audio Engine & Transitions
                     </h3>
                     <p style={{ margin: 0, color: "var(--text-muted)", fontSize: "0.82rem" }}>
-                        Configure crossfades, volume fading, and device connections.
+                        Choose track transitions, manual volume fades, and the output device.
                     </p>
                 </div>
 
-                {/* Crossfade Selector */}
+                <TransitionSettings config={dspConfig} onApply={patch => handleUpdateDspConfig({ ...dspConfig, ...patch })} />
+
+                {/* Manual volume fade, separate from natural track transitions. */}
                 <div>
                     <span style={{ fontSize: "0.78rem", fontWeight: "700", color: "var(--text-muted)", display: "block", marginBottom: "8px" }}>
-                        Music Change Fade Duration
+                        Manual play / pause / skip fade
                     </span>
                     <div style={{ display: "flex", gap: "10px" }}>
                         {[
@@ -364,7 +383,7 @@ export default function Settings({
                                         padding: "8px 16px",
                                         borderRadius: "12px",
                                         backgroundColor: isSelected ? "var(--primary)" : "var(--surface-solid)",
-                                        color: isSelected ? "#0c0f14" : "var(--text-dark)",
+                                        color: isSelected ? "var(--primary-ink)" : "var(--text-dark)",
                                         border: isSelected ? "none" : "1px solid var(--border)",
                                         fontWeight: isSelected ? "700" : "500",
                                         fontSize: "0.82rem",
@@ -390,6 +409,7 @@ export default function Settings({
                     </div>
                     <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
                         <select
+                            aria-label="Audio output device"
                             value={selectedDeviceId}
                             onChange={async (e) => {
                                 const val = e.target.value;
@@ -461,7 +481,7 @@ export default function Settings({
                             borderRadius: "10px",
                             border: "none",
                             backgroundColor: closeToTray ? "var(--primary)" : "var(--surface-solid)",
-                            color: closeToTray ? "#0c0f14" : "var(--text-muted)",
+                            color: closeToTray ? "var(--primary-ink)" : "var(--text-muted)",
                             fontWeight: "700",
                             fontSize: "0.82rem",
                             cursor: "pointer"
@@ -514,7 +534,7 @@ export default function Settings({
                                 borderRadius: "10px",
                                 border: "none",
                                 backgroundColor: notifyTrackChange ? "var(--primary)" : "var(--surface-solid)",
-                                color: notifyTrackChange ? "#0c0f14" : "var(--text-muted)",
+                                color: notifyTrackChange ? "var(--primary-ink)" : "var(--text-muted)",
                                 fontWeight: "700",
                                 fontSize: "0.82rem",
                                 cursor: "pointer"
@@ -575,7 +595,7 @@ export default function Settings({
                                 style={{
                                     padding: "9px 20px",
                                     backgroundColor: "var(--primary)",
-                                    color: "#0c0f14",
+                                    color: "var(--primary-ink)",
                                     border: "none",
                                     borderRadius: "12px",
                                     fontSize: "0.84rem",
@@ -672,7 +692,7 @@ export default function Settings({
                             borderRadius: "10px",
                             border: "none",
                             backgroundColor: autoWatch ? "var(--primary)" : "var(--surface-solid)",
-                            color: autoWatch ? "#0c0f14" : "var(--text-muted)",
+                            color: autoWatch ? "var(--primary-ink)" : "var(--text-muted)",
                             fontWeight: "700",
                             fontSize: "0.82rem",
                             cursor: "pointer"
@@ -807,7 +827,7 @@ export default function Settings({
                             borderRadius: "10px",
                             border: "none",
                             backgroundColor: offlineMode ? "var(--primary)" : "var(--surface-solid)",
-                            color: offlineMode ? "#0c0f14" : "var(--text-muted)",
+                            color: offlineMode ? "var(--primary-ink)" : "var(--text-muted)",
                             fontWeight: "700",
                             fontSize: "0.82rem",
                             cursor: "pointer",
@@ -840,7 +860,7 @@ export default function Settings({
                             borderRadius: "10px",
                             border: "none",
                             backgroundColor: !offlineMode && lrclibEnabled ? "var(--primary)" : "var(--surface-solid)",
-                            color: !offlineMode && lrclibEnabled ? "#0c0f14" : "var(--text-muted)",
+                            color: !offlineMode && lrclibEnabled ? "var(--primary-ink)" : "var(--text-muted)",
                             fontWeight: "700",
                             fontSize: "0.82rem",
                             cursor: offlineMode ? "not-allowed" : "pointer",
@@ -931,7 +951,7 @@ export default function Settings({
                             Loudness, Transitions & Visualization
                         </h3>
                         <p style={{ margin: 0, color: "var(--text-muted)", fontSize: "0.82rem" }}>
-                            Configure ReplayGain normalization, gapless playback, true crossfading, and spectrum sensitivity.
+                            Configure ReplayGain normalization and spectrum sensitivity.
                         </p>
                     </div>
                     <button
@@ -974,41 +994,6 @@ export default function Settings({
                             <option value="track">Track Gain (Uniform Loudness)</option>
                             <option value="album">Album Gain (Preserve Dynamics)</option>
                         </select>
-                    </label>
-
-                    <label style={{ display: "flex", flexDirection: "column", gap: "6px", fontSize: "0.82rem", color: "var(--text-dark)" }}>
-                        <span style={{ fontWeight: 600 }}>
-                            True Crossfade ({dspConfig.crossfade_secs === 0 ? "Off" : `${dspConfig.crossfade_secs.toFixed(1)} s`})
-                        </span>
-                        <input
-                            type="range"
-                            min={0}
-                            max={12}
-                            step={0.5}
-                            value={dspConfig.crossfade_secs}
-                            onChange={(e) =>
-                                handleUpdateDspConfig({
-                                    ...dspConfig,
-                                    crossfade_secs: Number(e.target.value)
-                                })
-                            }
-                            style={{ accentColor: "var(--primary)" }}
-                        />
-                    </label>
-
-                    <label style={{ display: "flex", alignItems: "center", gap: "10px", fontSize: "0.84rem", color: "var(--text-dark)", cursor: "pointer" }}>
-                        <input
-                            type="checkbox"
-                            checked={dspConfig.gapless_enabled}
-                            onChange={(e) =>
-                                handleUpdateDspConfig({
-                                    ...dspConfig,
-                                    gapless_enabled: e.target.checked
-                                })
-                            }
-                            style={{ accentColor: "var(--primary)", width: "16px", height: "16px" }}
-                        />
-                        <span>Gapless Playback (when crossfade is 0s)</span>
                     </label>
 
                     <label style={{ display: "flex", flexDirection: "column", gap: "6px", fontSize: "0.82rem", color: "var(--text-dark)" }}>

@@ -15,6 +15,10 @@ import {
 import { ArtworkLruCache } from "../src/utils.ts";
 import { groupAlbums, orderAlbumTracks } from "../src/services/albums.ts";
 import { loadTrackPages } from "../src/services/libraryQueries.ts";
+import { transitionMode, transitionConfig } from "../src/services/transitions.ts";
+import { pickArtworkColor, artworkDarkPalette, resolveArtworkTheme, contrastRatio, type ArtworkColor } from "../src/services/artworkTheme.ts";
+import { preferencesStorage, STORAGE_KEYS } from "../src/services/persistence.ts";
+import { themePalettes, ACCENT_COLORS } from "../src/types.ts";
 import type { Track } from "../src/types.ts";
 
 function makeTrack(name: string, duration = 180): Track {
@@ -476,4 +480,100 @@ test("album pages group compilation tracks by album artist and order disc then t
 test("tracks without number tags use natural filename order", () => {
     const tracks = [{...makeTrack("Ten"),path:"/music/10.flac"}, {...makeTrack("Two"),path:"/music/2.flac"}];
     assert.deepEqual(orderAlbumTracks(tracks).map(t => t.title), ["Two", "Ten"]);
+});
+
+test("album gallery defaults to case-insensitive alphabetical title order with natural numbers", () => {
+    const album = (title: string, artist: string, number: number) => ({ ...makeTrack(title + number), album: title, artist, album_artist: artist, track_number: number });
+    const tracks = [album("Zebra", "A", 1), album("Volume 10", "B", 1), album("afterglow", "C", 2), album("Volume 2", "B", 1), album("Afterglow", "C", 1)];
+    const albums = groupAlbums(tracks);
+    assert.deepEqual(albums.map(a => a.title.toLowerCase()), ["afterglow", "volume 2", "volume 10", "zebra"]);
+    assert.deepEqual(albums[0].tracks.map(t => t.track_number), [1, 2]);
+    assert.deepEqual(groupAlbums(tracks, "title-desc").map(a => a.title.toLowerCase()), ["zebra", "volume 10", "volume 2", "afterglow"]);
+    assert.deepEqual(groupAlbums(tracks, "artist-asc").map(a => a.artist), ["A", "B", "B", "C"]);
+});
+
+test("transition modes are mutually exclusive and crossfade is bounded to ten seconds", () => {
+    assert.deepEqual(transitionConfig("standard", 5), { gapless_enabled: false, crossfade_secs: 0 });
+    assert.deepEqual(transitionConfig("gapless", 5), { gapless_enabled: true, crossfade_secs: 0 });
+    assert.deepEqual(transitionConfig("crossfade", 4.5), { gapless_enabled: false, crossfade_secs: 4.5 });
+    assert.equal(transitionConfig("crossfade", 100).crossfade_secs, 10);
+    assert.equal(transitionConfig("crossfade", -5).crossfade_secs, 1);
+    assert.equal(transitionConfig("crossfade", NaN).crossfade_secs, 5);
+    assert.equal(transitionMode({ gapless_enabled: true, crossfade_secs: 12 }), "crossfade");
+    assert.equal(transitionMode(transitionConfig("gapless", 5)), "gapless");
+    assert.equal(transitionMode(transitionConfig("standard", 5)), "standard");
+});
+
+test("artwork theme picks a chromatic region and falls back for neutral artwork", () => {
+    const pixels = new Uint8ClampedArray([25, 65, 200, 255, 25, 65, 200, 255, 25, 65, 200, 255, 230, 40, 45, 255, 100, 100, 100, 255]);
+    assert.deepEqual(pickArtworkColor(pixels), [25, 65, 200]);
+    assert.equal(pickArtworkColor(new Uint8ClampedArray([100, 100, 100, 255, 0, 200, 255, 0])), null);
+    assert.deepEqual(artworkDarkPalette(null), themePalettes.dark);
+    const palette = artworkDarkPalette([25, 65, 200]);
+    assert.notEqual(palette.background, themePalettes.dark.background);
+    const whitePalette = artworkDarkPalette([255, 255, 255]);
+    assert.ok([...whitePalette.background.matchAll(/\d+/g)].every(m => Number(m[0]) < 64));
+    assert.equal(palette.textDark, themePalettes.dark.textDark);
+});
+
+test("adaptive palettes follow both artwork surfaces and accents; fixed palettes stay stable", () => {
+    const preset = ACCENT_COLORS[2];
+    const blue: ArtworkColor = [20, 65, 230], orange: ArtworkColor = [213, 90, 21];
+    for (const base of ["dark", "light", "amoled"] as const) {
+        const cool = resolveArtworkTheme(base, "artwork", preset, blue);
+        const warm = resolveArtworkTheme(base, "artwork", preset, orange);
+        assert.notEqual(cool.accent.primary, warm.accent.primary);
+        if (base === "amoled") assert.equal(warm.surface.background, "#000000");
+        else assert.notEqual(cool.surface.background, warm.surface.background);
+        assert.deepEqual(resolveArtworkTheme(base, "fixed", preset, blue), resolveArtworkTheme(base, "fixed", preset, orange));
+        assert.equal(resolveArtworkTheme(base, "artwork", preset, null).surface.background, themePalettes[base].background);
+    }
+});
+
+test("sidebar background matches the workspace for artwork palettes, fixed presets, and defaults", () => {
+    for (const base of ["dark", "light", "amoled"] as const) {
+        for (const artwork of [[165, 40, 25], [25, 65, 200], [240, 215, 50], null] as (ArtworkColor | null)[]) {
+            const adaptive = resolveArtworkTheme(base, "artwork", ACCENT_COLORS[0], artwork);
+            assert.equal(adaptive.surface.sidebar, adaptive.surface.background);
+            for (const preset of ACCENT_COLORS) {
+                const fixed = resolveArtworkTheme(base, "fixed", preset, artwork);
+                assert.equal(fixed.surface.sidebar, fixed.surface.background);
+            }
+        }
+    }
+});
+
+test("artwork and fixed accents maintain foreground contrast across themes", () => {
+    const parseRgb = (value: string) => value.match(/\d+/g)!.map(Number) as ArtworkColor;
+    const colors: ArtworkColor[] = [[255, 0, 0], [255, 255, 0], [0, 0, 255], [255, 255, 255], [0, 0, 0], [20, 180, 100]];
+    for (const base of ["dark", "light", "amoled"] as const) {
+        const themes = [...colors.map(c => resolveArtworkTheme(base, "artwork", ACCENT_COLORS[0], c)), ...ACCENT_COLORS.map(p => resolveArtworkTheme(base, "fixed", p, null))];
+        for (const theme of themes) {
+            const primary = parseRgb(theme.accent.primary);
+            const background = (base === "light" ? [220, 220, 220] : [76, 76, 76]) as ArtworkColor;
+            assert.ok(contrastRatio(primary, background) >= 4.5);
+            assert.ok(contrastRatio(primary, parseRgb(theme.accent.onPrimary)) >= 4.5);
+            assert.ok(contrastRatio(parseRgb(theme.accent.hover), parseRgb(theme.accent.onPrimary)) >= 4.5);
+        }
+    }
+});
+
+test("artwork is the default even with a saved legacy accent; fixed mode is remembered separately", () => {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    const storage = new Map<string, string>();
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) } });
+    try {
+        preferencesStorage.setAccentColor("purple");
+        assert.equal(preferencesStorage.getAccentMode(), "artwork");
+        assert.equal(preferencesStorage.getAccentColor().id, "purple");
+        preferencesStorage.setAccentMode("fixed");
+        assert.equal(preferencesStorage.getAccentMode(), "fixed");
+        preferencesStorage.setAccentMode("artwork");
+        assert.equal(preferencesStorage.getAccentColor().id, "purple");
+        storage.set(STORAGE_KEYS.ACCENT_MODE, "invalid");
+        assert.equal(preferencesStorage.getAccentMode(), "artwork");
+    } finally {
+        if (previous) Object.defineProperty(globalThis, "localStorage", previous);
+        else Reflect.deleteProperty(globalThis, "localStorage");
+    }
 });

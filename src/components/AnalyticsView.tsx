@@ -102,7 +102,7 @@ export default function AnalyticsView({ tracks, handlePlayTrack }: AnalyticsView
                                     borderRadius: "10px",
                                     border: "1px solid var(--border)",
                                     backgroundColor: active ? "var(--primary)" : "var(--surface-solid)",
-                                    color: active ? "#0c0f14" : "var(--text-dark)",
+                                    color: active ? "var(--primary-ink)" : "var(--text-dark)",
                                     fontWeight: "700",
                                     fontSize: "0.8rem",
                                     cursor: "pointer"

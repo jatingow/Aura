@@ -176,7 +176,7 @@ export default function PlaylistsView({
 
     return (
         <main
-            className="glass-panel"
+            className="glass-panel aura-playlists-view"
             style={{
                 flex: 1,
                 display: "flex",
@@ -227,7 +227,7 @@ export default function PlaylistsView({
                             padding: "8px 16px",
                             borderRadius: "12px",
                             backgroundColor: "var(--primary)",
-                            color: "#0c0f14",
+                            color: "var(--primary-ink)",
                             fontWeight: "700",
                             fontSize: "0.84rem",
                             cursor: "pointer"
@@ -241,6 +241,7 @@ export default function PlaylistsView({
             <div style={{ display: "flex", gap: "20px", flex: 1, overflow: "hidden" }}>
                 {/* Left: Playlist list */}
                 <div
+                    className="aura-dock-scroll-region"
                     style={{
                         width: "260px",
                         display: "flex",
@@ -307,7 +308,7 @@ export default function PlaylistsView({
                                                     padding: "4px 8px",
                                                     borderRadius: "8px",
                                                     backgroundColor: "var(--primary)",
-                                                    color: "#0c0f14",
+                                                    color: "var(--primary-ink)",
                                                     fontWeight: "700",
                                                     fontSize: "0.75rem"
                                                 }}
@@ -424,7 +425,7 @@ export default function PlaylistsView({
                                             padding: "7px 14px",
                                             borderRadius: "10px",
                                             backgroundColor: "var(--primary)",
-                                            color: "#0c0f14",
+                                            color: "var(--primary-ink)",
                                             fontWeight: "700",
                                             fontSize: "0.8rem",
                                             cursor:
@@ -476,7 +477,7 @@ export default function PlaylistsView({
                                 </div>
                             </div>
 
-                            <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "6px" }}>
+                            <div className="aura-dock-scroll-region" style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "6px" }}>
                                 {entries.length === 0 ? (
                                     <p style={{ color: "var(--text-muted)", fontSize: "0.85rem" }}>
                                         This playlist is empty. Right-click any track in your library to add it.

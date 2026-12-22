@@ -116,7 +116,8 @@ fn test_dsp_config_clamping_and_replay_gain() {
     assert_eq!(cfg.eq.preamp_db, 12.0);
     assert_eq!(cfg.eq.gains_db[0], -12.0);
     assert_eq!(cfg.eq.gains_db[1], 0.0);
-    assert_eq!(cfg.crossfade_secs, 12.0);
+    assert_eq!(cfg.crossfade_secs, 10.0);
+    assert!(!cfg.gapless_enabled);
 
     let meta = ReplayGainMetadata {
         track_gain_db: Some(-6.0),

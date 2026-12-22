@@ -121,7 +121,7 @@ export default function TopArtistsPanel({
     }
 
     return (
-        <div style={{
+        <div className="aura-dock-scroll-region" style={{
             width: "300px",
             flexShrink: 0,
             display: "flex",
@@ -150,7 +150,7 @@ export default function TopArtistsPanel({
                             fontSize: "0.76rem",
                             fontWeight: "700",
                             backgroundColor: "var(--primary)",
-                            color: "#0c0f14",
+                            color: "var(--primary-ink)",
                             cursor: "pointer",
                             transition: "all 0.18s ease"
                         }}

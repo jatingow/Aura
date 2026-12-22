@@ -80,6 +80,23 @@ fn test_database_init_and_migrations() {
 }
 
 #[test]
+fn test_accent_mode_is_a_persistable_user_setting() {
+    let db = Database::open_in_memory().unwrap();
+    assert!(settings_repo::is_user_setting("aura_accent_mode"));
+    settings_repo::set_setting(&db, "aura_accent_mode", "fixed").unwrap();
+    settings_repo::set_setting(&db, "aura_accent_color", "purple").unwrap();
+    let settings = settings_repo::get_all_settings(&db).unwrap();
+    assert_eq!(
+        settings.get("aura_accent_mode").map(String::as_str),
+        Some("fixed")
+    );
+    assert_eq!(
+        settings.get("aura_accent_color").map(String::as_str),
+        Some("purple")
+    );
+}
+
+#[test]
 fn test_legacy_migration_idempotent_and_safe() {
     let db = Database::open_in_memory().unwrap();
     let mut offsets = HashMap::new();

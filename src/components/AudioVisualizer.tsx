@@ -119,7 +119,7 @@ export default function AudioVisualizer({
             ctx.clearRect(0, 0, w, h);
 
             const accent =
-                getComputedStyle(document.documentElement)
+                getComputedStyle(canvas)
                     .getPropertyValue("--accent-primary")
                     .trim() || "#00e5cc";
 

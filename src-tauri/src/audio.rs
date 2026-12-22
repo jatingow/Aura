@@ -592,10 +592,12 @@ pub fn queue_next_gapless(
         .map_err(|_| AppError::lock("Audio player state lock error."))?;
     inner.sync_completion();
 
+    let config = inner.dsp.snapshot_config().0;
     if inner.status != PlaybackStatus::Playing
         || inner.session_id != expected_session
         || revision < inner.transition_revision
-        || !inner.dsp.snapshot_config().0.gapless_enabled
+        || !config.gapless_enabled
+        || config.crossfade_secs > 0.0
     {
         return Ok(false);
     }
@@ -666,6 +668,14 @@ pub fn crossfade_to_track(
     state: &AudioState,
     library: &AuthorizedLibraryState,
 ) -> Result<(PlaybackStateSnapshot, Option<ListeningSessionRecord>), AppError> {
+    if !crossfade_secs.is_finite()
+        || crossfade_secs <= 0.0
+        || crossfade_secs > crate::dsp::MAX_CROSSFADE_SECS
+    {
+        return Err(AppError::validation(
+            "Crossfade duration must be greater than 0 and at most 10 seconds.",
+        ));
+    }
     let (resolved_id, canonical_path) = library
         .resolve_authorized_track(track_id.as_deref(), path.as_deref())
         .map_err(AppError::unauthorized_path)?;
@@ -685,9 +695,11 @@ pub fn crossfade_to_track(
         .map_err(|_| AppError::lock("Audio player state lock error."))?;
     inner.sync_completion();
 
+    let configured_crossfade = inner.dsp.snapshot_config().0.crossfade_secs;
     if inner.session_id != expected_session
         || revision < inner.transition_revision
         || inner.status != PlaybackStatus::Playing
+        || configured_crossfade <= 0.0
     {
         return Err(AppError::validation(
             "Playback transition is no longer current.",
@@ -695,6 +707,22 @@ pub fn crossfade_to_track(
     }
     inner.cancel_prepared_track();
     let prev_pos = inner.current_position();
+    let crossfade_secs = crossfade_secs
+        .min(configured_crossfade)
+        .min(
+            inner
+                .duration
+                .map(|duration| (duration - prev_pos).max(0.0) as f32)
+                .unwrap_or(crossfade_secs),
+        )
+        .min(
+            decoded_duration
+                .map(|duration| duration as f32)
+                .unwrap_or(crossfade_secs),
+        );
+    if crossfade_secs <= 0.0 {
+        return Err(AppError::validation("Track has already finished."));
+    }
     let prev_path = inner.current_path.clone();
     let prev_session = if inner.session_id > 0 && inner.status != PlaybackStatus::Finished {
         inner.accumulate_listen_time();

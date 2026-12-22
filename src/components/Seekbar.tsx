@@ -8,6 +8,7 @@ interface SeekbarProps {
     trackHeight?: number;
     thumbSize?: number;
     activeThumbSize?: number;
+    hitAreaHeight?: number;
     trackColor?: string;
     fillColor?: string;
     thumbColor?: string;
@@ -22,6 +23,7 @@ export default function Seekbar({
     trackHeight = 4,
     thumbSize = 12,
     activeThumbSize = 15,
+    hitAreaHeight = 24,
     trackColor = "var(--slider-track)",
     fillColor = "var(--primary)",
     thumbColor = "var(--primary)",
@@ -183,6 +185,8 @@ export default function Seekbar({
     return (
         <div
             role="slider"
+            aria-label="Playback position"
+            aria-disabled={!isInteractive}
             aria-valuemin={0}
             aria-valuemax={duration || 0}
             aria-valuenow={displayValue}
@@ -198,7 +202,7 @@ export default function Seekbar({
                 display: "flex",
                 alignItems: "center",
                 flex: 1,
-                height: "24px",
+                height: `${hitAreaHeight}px`,
                 position: "relative",
                 cursor: isInteractive ? "pointer" : "default",
                 touchAction: "none",

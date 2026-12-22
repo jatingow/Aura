@@ -57,19 +57,20 @@ export default function PlaybackControls({
                     <line x1="15" y1="15" x2="21" y2="21"></line>
                     <line x1="4" y1="4" x2="9" y2="9"></line>
                 </svg>
-                <span>Shuffle</span>
+                {isFull && <span>Shuffle</span>}
             </button>
 
             {/* Previous */}
             <button
                 onClick={playPrev}
                 title="Previous Track"
+                aria-label="Previous track"
                 className={isFull ? undefined : "icon-btn"}
                 style={isFull ? { color: navColor, padding: "8px", cursor: "pointer" } : undefined}
             >
                 <svg
                     viewBox="0 0 24 24"
-                    fill="none"
+                    fill={isFull ? "none" : "currentColor"}
                     stroke="currentColor"
                     strokeWidth="2.2"
                     width={isFull ? "22" : "20"}
@@ -84,18 +85,18 @@ export default function PlaybackControls({
             <button
                 onClick={togglePause}
                 title={isPlaying ? "Pause" : "Play"}
+                aria-label={isPlaying ? "Pause" : "Play"}
+                className="transport-play-button"
                 style={{
-                    width: isFull ? "56px" : "44px",
-                    height: isFull ? "56px" : "44px",
-                    borderRadius: "50%",
-                    backgroundColor: "var(--primary)",
-                    color: "#0c0f14",
+                    width: isFull ? "56px" : "30px",
+                    height: isFull ? "56px" : "30px",
+                    borderRadius: isFull ? "50%" : "10px",
+                    backgroundColor: isFull ? "var(--player-play-bg)" : "var(--primary-soft)",
+                    color: isFull ? "var(--player-play-ink)" : "var(--primary)",
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    boxShadow: isFull
-                        ? "0 8px 24px rgba(0, 229, 204, 0.45)"
-                        : "0 4px 18px var(--primary-glow)",
+                    boxShadow: "none",
                     cursor: "pointer",
                     transition: "transform 0.15s ease"
                 }}
@@ -133,12 +134,13 @@ export default function PlaybackControls({
             <button
                 onClick={() => playNext("manual")}
                 title="Next Track"
+                aria-label="Next track"
                 className={isFull ? undefined : "icon-btn"}
                 style={isFull ? { color: navColor, padding: "8px", cursor: "pointer" } : undefined}
             >
                 <svg
                     viewBox="0 0 24 24"
-                    fill="none"
+                    fill={isFull ? "none" : "currentColor"}
                     stroke="currentColor"
                     strokeWidth="2.2"
                     width={isFull ? "22" : "20"}
@@ -153,6 +155,8 @@ export default function PlaybackControls({
             <button
                 onClick={cycleRepeat}
                 title={`Repeat: ${repeat}`}
+                aria-label={`Repeat: ${repeat}`}
+                aria-pressed={repeat !== "off"}
                 className={isFull ? undefined : "icon-btn"}
                 style={{
                     color: repeat !== "off" ? activeColor : mutedColor,

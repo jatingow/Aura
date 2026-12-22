@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { PlaybackContext, Track } from "../types";
 import { formatTime, invalidateArtworkCacheForTrack } from "../utils";
-import { albumKey, groupAlbums } from "../services/albums";
+import { albumKey, groupAlbums, type AlbumSortMode } from "../services/albums";
 import TrackCover from "./shared/TrackCover";
+import MediaTile from "./shared/MediaTile";
 import TrackMetadataEditor from "./TrackMetadataEditor";
 
 interface AlbumsViewProps {
@@ -13,20 +14,27 @@ interface AlbumsViewProps {
     handleContextMenu: (event: React.MouseEvent, track: Track) => void;
     addToQueue: (track: Track) => void;
     onMetadataSaved: (track: Track) => void;
+    setShuffle: (enabled: boolean) => void;
+    onAlbumArtworkChange: (art: string | null) => void;
 }
 
-export default function AlbumsView({ tracks, currentTrack, isPlaying, handlePlayTrack, handleContextMenu, addToQueue, onMetadataSaved }: AlbumsViewProps) {
+export default function AlbumsView({ tracks, currentTrack, isPlaying, handlePlayTrack, handleContextMenu, addToQueue, onMetadataSaved, setShuffle, onAlbumArtworkChange }: AlbumsViewProps) {
     const [selectedKey, setSelectedKey] = useState<string | null>(null);
+    const [sortMode, setSortMode] = useState<AlbumSortMode>("title-asc");
     const [editing, setEditing] = useState<Track | null>(null);
     const [artRevision, setArtRevision] = useState(0);
     const mainRef = useRef<HTMLElement>(null);
-    const albums = useMemo(() => groupAlbums(tracks), [tracks]);
+    const gridScroll = useRef(0);
+    const albums = useMemo(() => groupAlbums(tracks, sortMode), [tracks, sortMode]);
     const selected = albums.find(album => album.key === selectedKey);
     const multiDisc = new Set(selected?.tracks.map(track => track.disc_number || 1)).size > 1;
 
     useEffect(() => {
-        mainRef.current?.scrollTo({ top: 0 });
-    }, [selectedKey]);
+        mainRef.current?.scrollTo({ top: selectedKey ? 0 : gridScroll.current });
+        if (!selectedKey) onAlbumArtworkChange(null);
+    }, [selectedKey, onAlbumArtworkChange]);
+
+    useEffect(() => () => onAlbumArtworkChange(null), [onAlbumArtworkChange]);
 
     const playAlbumTrack = (track: Track) => {
         if (selected) handlePlayTrack(track, true, { kind: "album", title: selected.title }, selected.tracks);
@@ -42,20 +50,34 @@ export default function AlbumsView({ tracks, currentTrack, isPlaying, handlePlay
     };
 
     return (
-        <main ref={mainRef} className="glass-panel albums-view">
+        <main ref={mainRef} className={`glass-panel albums-view ${selected ? "album-detail-page" : ""}`}>
             {!selected ? <>
                 <header className="albums-heading">
-                    <h2>Albums</h2>
-                    <p>{albums.length} {albums.length === 1 ? "album" : "albums"} in your library</p>
+                    <div>
+                        <h2>Albums</h2>
+                        <p>{albums.length} {albums.length === 1 ? "album" : "albums"} in your library</p>
+                    </div>
+                    <label className="album-sort-control">
+                        <span>Sort by</span>
+                        <select value={sortMode} onChange={event => { setSortMode(event.target.value as AlbumSortMode); gridScroll.current = 0; mainRef.current?.scrollTo({ top: 0 }); }} aria-label="Sort albums">
+                            <option value="title-asc">Album title (A–Z)</option>
+                            <option value="title-desc">Album title (Z–A)</option>
+                            <option value="artist-asc">Artist (A–Z)</option>
+                        </select>
+                    </label>
                 </header>
                 {albums.length === 0 ? <div className="albums-empty">Add music to your library to explore albums.</div> : (
-                    <div className="albums-grid">
+                    <div className="media-grid">
                         {albums.map(album => (
-                            <button key={album.key} type="button" className="glass-card album-card" onClick={() => setSelectedKey(album.key)} aria-label={`Open album ${album.title} by ${album.artist}`}>
-                                <TrackCover track={album.tracks[0]} alt={album.title} revision={artRevision} />
-                                <strong>{album.title}</strong>
-                                <span>{album.artist} · {album.tracks.length} {album.tracks.length === 1 ? "track" : "tracks"}</span>
-                            </button>
+                            <MediaTile
+                                key={album.key}
+                                title={album.title}
+                                subtitle={album.artist}
+                                label={`Open album ${album.title} by ${album.artist}, ${album.tracks.length} ${album.tracks.length === 1 ? "track" : "tracks"}`}
+                                onClick={() => { gridScroll.current = mainRef.current?.scrollTop ?? 0; setSelectedKey(album.key); }}
+                            >
+                                <TrackCover track={album.tracks[0]} alt="" revision={artRevision} />
+                            </MediaTile>
                         ))}
                     </div>
                 )}
@@ -64,13 +86,16 @@ export default function AlbumsView({ tracks, currentTrack, isPlaying, handlePlay
                     <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 18-6-6 6-6"/></svg> All albums
                 </button>
                 <div className="album-detail-hero">
-                    <TrackCover track={selected.tracks[0]} alt={selected.title} eager revision={artRevision} iconSize={54} />
+                    <TrackCover key={selected.key} track={selected.tracks[0]} alt={selected.title} eager revision={artRevision} iconSize={54} onArtworkChange={onAlbumArtworkChange} />
                     <div className="album-detail-info">
                         <h1>{selected.title}</h1>
                         <p className="album-detail-artist">{selected.artist}</p>
-                        <p className="album-detail-summary">{[selected.tracks.find(t => t.year)?.year, `${selected.tracks.length} ${selected.tracks.length === 1 ? "track" : "tracks"}`, formatTime(selected.tracks.reduce((sum, track) => sum + track.duration, 0))].filter(Boolean).join(" · ")}</p>
+                        <p className="album-detail-summary">{[[...new Set(selected.tracks.flatMap(t => t.genre?.split(",").map(genre => genre.trim()).filter(Boolean) ?? []))].slice(0, 3).join(" / "), selected.tracks.find(t => t.year)?.year, `${selected.tracks.length} ${selected.tracks.length === 1 ? "track" : "tracks"}`, formatTime(selected.tracks.reduce((sum, track) => sum + track.duration, 0))].filter(Boolean).join(" · ")}</p>
                         <div className="album-detail-actions">
-                            <button className="album-primary-button" onClick={() => playAlbumTrack(selected.tracks[0])}><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M8 4v16l13-8z"/></svg> Play album</button>
+                            <button className="album-primary-button album-play-action" onClick={() => { setShuffle(false); playAlbumTrack(selected.tracks[0]); }}><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M8 4v16l13-8z"/></svg> Play album</button>
+                            <button className="album-secondary-button" onClick={() => { setShuffle(true); playAlbumTrack(selected.tracks[Math.floor(Math.random() * selected.tracks.length)]); }}>
+                                <svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m3 5 15 14m-4 0h4v-4M3 19 18 5m-4 0h4v4" /></svg> Shuffle album
+                            </button>
                             <button className="album-secondary-button" onClick={() => selected.tracks.forEach(addToQueue)}>+ Add to queue</button>
                         </div>
                     </div>
